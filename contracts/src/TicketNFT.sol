@@ -55,6 +55,7 @@ contract TicketNFT is ERC721, Ownable {
         _;
     }
 
+
     // ============================================
     // CONSTRUCTOR
     // ============================================
@@ -104,6 +105,14 @@ contract TicketNFT is ERC721, Ownable {
     }
 
     /**
+     * @dev Internal function to check if caller is the Marketplace
+     * @dev Reverts if caller is not the Marketplace contract
+     */
+    function _checkMarketplace() internal view {
+        require(msg.sender == marketplace, "Tickets are soul-bound: only transferable via Marketplace");
+    }
+
+    /**
      * @notice Returns the metadata URI for a ticket NFT
      * @dev Overrides ERC721.tokenURI() to return IPFS link
      * @param tokenId The ticket ID to get metadata URI for
@@ -117,5 +126,43 @@ contract TicketNFT is ERC721, Ownable {
         returns (string memory)
     {
         return string(abi.encodePacked(baseTokenURI, tokenId.toString(), ".json"));
+    }
+
+    // ============================================
+    // TRANSFER CONTROL (SOUL-BOUND)
+    // ============================================
+
+    /**
+     * @notice Hook that prevents free transfers of tickets (soul-bound mechanism)
+     * @dev Tickets can only be transferred by the Marketplace contract for controlled resales
+     *      This prevents scalpers from freely moving tickets outside our platform
+     *      Uses OpenZeppelin v5 _update hook (replaces _beforeTokenTransfer)
+     * @param to Address receiving the ticket (address(0) for burning)
+     * @param tokenId The ticket being transferred
+     * @param auth Address authorized to perform the transfer
+     * @return from Address that previously owned the token
+     */
+    function _update(
+        address to,
+        uint256 tokenId,
+        address auth
+    ) internal virtual override returns (address) {
+        address from = _ownerOf(tokenId);
+
+        // Allow minting: when ticket is first created (from == address(0))
+        if (from == address(0)) {
+            return super._update(to, tokenId, auth);
+        }
+
+        // Allow burning: when ticket is destroyed (to == address(0))
+        if (to == address(0)) {
+            return super._update(to, tokenId, auth);
+        }
+
+        // For all other transfers: ONLY Marketplace can move tickets
+        // This ensures all resales go through our platform and pay the 10% commission
+        _checkMarketplace();
+
+        return super._update(to, tokenId, auth);
     }
 }
