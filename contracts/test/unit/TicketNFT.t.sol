@@ -424,4 +424,40 @@ contract TicketNFTTest is Test {
 
     // Event declaration for burn testing
     event TicketBurned(uint256 indexed tokenId, address indexed owner);
+
+    // ============================================
+    // totalSupply() TESTS
+    // ============================================
+
+    function test_TotalSupply_StartsAtZero() public view {
+        // Verify initial supply is 0
+        assertEq(ticketNFT.totalSupply(), 0, "Total supply should start at 0");
+    }
+
+    function test_TotalSupply_TracksMintsAndIgnoresBurns() public {
+        // Initial supply is 0
+        assertEq(ticketNFT.totalSupply(), 0, "Initial supply should be 0");
+        
+        // Mint 5 tickets
+        _mintAsEventManager(buyer, 1);
+        assertEq(ticketNFT.totalSupply(), 1, "Supply should be 1 after first mint");
+        
+        _mintAsEventManager(buyer, 2);
+        _mintAsEventManager(buyer2, 3);
+        _mintAsEventManager(attacker, 4);
+        _mintAsEventManager(attacker, 5);
+        assertEq(ticketNFT.totalSupply(), 5, "Supply should be 5 after 5 mints");
+        
+        // Burn 2 tickets - supply should NOT decrease (tracks minted, not circulating)
+        vm.prank(buyer);
+        ticketNFT.burn(1);
+        vm.prank(buyer);
+        ticketNFT.burn(2);
+        
+        assertEq(ticketNFT.totalSupply(), 5, "Supply should remain 5 after burns (tracks total minted)");
+        
+        // Mint another - supply should increment
+        _mintAsEventManager(buyer, 6);
+        assertEq(ticketNFT.totalSupply(), 6, "Supply should be 6 after 6th mint");
+    }
 }
