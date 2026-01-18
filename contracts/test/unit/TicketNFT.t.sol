@@ -24,6 +24,9 @@ contract TicketNFTTest is Test {
     string public constant BASE_URI = "ipfs://QmTest123/";
     string public constant EVENT_NAME = "Rock Concert 2026";
 
+    // Event declarations
+    event MarketplaceUpdated(address indexed oldMarketplace, address indexed newMarketplace);
+
     function setUp() public {
         // Initialize reusable addresses
         buyer = makeAddr("buyer");
@@ -271,6 +274,42 @@ contract TicketNFTTest is Test {
         assertEq(ticketNFT.ownerOf(tokenId), buyer, "Ticket should still belong to buyer");
     }
 
+        // ============================================
+    // updateMarketplace() TESTS
+    // ============================================
+
+    function test_UpdateMarketplace_OwnerCanUpdateMarketplaceAddress() public {
+        address newMarketplace = makeAddr("newMarketplace");
+        
+        // Owner updates marketplace
+        vm.prank(owner);
+        vm.expectEmit(true, true, false, false);
+        emit MarketplaceUpdated(marketplace, newMarketplace);
+        ticketNFT.updateMarketplace(newMarketplace);
+        
+        // Verify marketplace was updated
+        assertEq(ticketNFT.marketplace(), newMarketplace, "Marketplace should be updated");
+    }
+
+    function test_UpdateMarketplace_RevertsWhenAddressIsZero() public {
+        // Owner tries to set marketplace to address(0)
+        vm.prank(owner);
+        vm.expectRevert("Invalid marketplace address");
+        ticketNFT.updateMarketplace(address(0));
+        
+        // Verify marketplace wasn't changed
+        assertEq(ticketNFT.marketplace(), marketplace, "Marketplace should remain unchanged");
+    }
+
+    function test_UpdateMarketplace_RevertsWhenNonOwnerCalls() public {
+        address newMarketplace = makeAddr("newMarketplace");
+        
+        // Non-owner tries to update
+        vm.prank(attacker);
+        vm.expectRevert(); // OwnableUnauthorizedAccount error
+        ticketNFT.updateMarketplace(newMarketplace);
+    }
+
     // ============================================
     // tokenURI() TESTS
     // ============================================
@@ -331,7 +370,7 @@ contract TicketNFTTest is Test {
     }
 
     // ============================================
-    // getBaseURI() TESTS
+    // get/ set BaseURI() TESTS
     // ============================================
 
     function test_GetBaseURI_ReturnsCorrectBaseURI() public view {
@@ -352,6 +391,15 @@ contract TicketNFTTest is Test {
         
         // Verify getter reflects the update
         assertEq(ticketNFT.getBaseURI(), newBaseURI, "getBaseURI should return updated base URI");
+    }
+
+    function test_SetBaseURI_RevertsWhenNonOwnerCalls() public {
+        string memory newURI = "ipfs://QmNew/";
+        
+        // Non-owner tries to update
+        vm.prank(attacker);
+        vm.expectRevert(); // OwnableUnauthorizedAccount error
+        ticketNFT.setBaseURI(newURI);
     }
 
     // ============================================
