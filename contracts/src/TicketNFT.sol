@@ -32,6 +32,9 @@ contract TicketNFT is ERC721, Ownable {
     /// @notice Name of the event (for display purposes)
     string public eventName;
 
+    /// @notice Total number of tickets minted for this event
+    uint256 private _totalMinted;
+
     // ============================================
     // EVENTS
     // ============================================
@@ -41,6 +44,9 @@ contract TicketNFT is ERC721, Ownable {
 
     /// @notice Emitted when base URI is updated
     event BaseURIUpdated(string newBaseURI);
+
+    /// @notice Emitted when a ticket is burned
+    event TicketBurned(uint256 indexed tokenId, address indexed owner);
 
     // ============================================
     // MODIFIERS
@@ -112,6 +118,7 @@ contract TicketNFT is ERC721, Ownable {
      */
     function mint(address to, uint256 tokenId) external onlyEventManager {
         _safeMint(to, tokenId);
+        _totalMinted++;
     }
 
     /**
@@ -174,6 +181,30 @@ contract TicketNFT is ERC721, Ownable {
      */
     function getBaseURI() external view returns (string memory) {
         return baseTokenURI;
+    }
+
+    // ============================================
+    // TICKET LIFECYCLE
+    // ============================================
+
+    /**
+     * @notice Burns a ticket NFT (typically after event is over)
+     * @dev Only the owner of the ticket can burn it
+     * @param tokenId The ticket ID to burn
+     */
+    function burn(uint256 tokenId) external {
+        require(ownerOf(tokenId) == msg.sender, "Only ticket owner can burn");
+        _burn(tokenId);
+        emit TicketBurned(tokenId, msg.sender);
+    }
+
+    /**
+     * @notice Returns the total number of tickets minted for this event
+     * @dev Useful for analytics and tracking ticket sales
+     * @return Total number of tickets minted
+     */
+    function totalSupply() external view returns (uint256) {
+        return _totalMinted;
     }
 
     // ============================================
