@@ -270,4 +270,158 @@ contract TicketNFTTest is Test {
         // Verify ticket wasn't transferred
         assertEq(ticketNFT.ownerOf(tokenId), buyer, "Ticket should still belong to buyer");
     }
+
+    // ============================================
+    // tokenURI() TESTS
+    // ============================================
+
+    function test_TokenURI_ReturnsCorrectURIForExistingToken() public {
+        uint256 tokenId = 1;
+        
+        // Setup: Mint ticket
+        _mintAsEventManager(buyer, tokenId);
+        
+        // Get token URI
+        string memory uri = ticketNFT.tokenURI(tokenId);
+        
+        // Expected URI: "ipfs://QmTest123/1.json"
+        string memory expectedURI = string(abi.encodePacked(BASE_URI, "1", ".json"));
+        
+        // Verify URI is correct
+        assertEq(uri, expectedURI, "Token URI should match expected format");
+        assertEq(uri, "ipfs://QmTest123/1.json", "Token URI should be complete IPFS link");
+    }
+
+    function test_TokenURI_RevertsWhenTokenDoesNotExist() public {
+        uint256 nonExistentTokenId = 999;
+        
+        // Attempt to get URI for non-existent token
+        vm.expectRevert(); // OpenZeppelin's ERC721NonexistentToken error
+        ticketNFT.tokenURI(nonExistentTokenId);
+    }
+
+    function test_TokenURI_WorksWithDifferentTokenIds() public {
+        // Mint multiple tickets with different IDs
+        _mintAsEventManager(buyer, 1);
+        _mintAsEventManager(buyer, 42);
+        _mintAsEventManager(buyer, 100);
+        
+        // Verify each has correct URI
+        assertEq(ticketNFT.tokenURI(1), "ipfs://QmTest123/1.json", "Token 1 URI incorrect");
+        assertEq(ticketNFT.tokenURI(42), "ipfs://QmTest123/42.json", "Token 42 URI incorrect");
+        assertEq(ticketNFT.tokenURI(100), "ipfs://QmTest123/100.json", "Token 100 URI incorrect");
+    }
+
+    function test_TokenURI_UpdatesAfterBaseURIChange() public {
+        uint256 tokenId = 1;
+        
+        // Mint ticket with original base URI
+        _mintAsEventManager(buyer, tokenId);
+        string memory originalURI = ticketNFT.tokenURI(tokenId);
+        assertEq(originalURI, "ipfs://QmTest123/1.json", "Original URI incorrect");
+        
+        // Owner updates base URI
+        string memory newBaseURI = "ipfs://QmNewCID456/";
+        vm.prank(owner);
+        ticketNFT.setBaseURI(newBaseURI);
+        
+        // Verify tokenURI reflects the new base URI
+        string memory updatedURI = ticketNFT.tokenURI(tokenId);
+        assertEq(updatedURI, "ipfs://QmNewCID456/1.json", "Updated URI should use new base URI");
+    }
+
+    // ============================================
+    // getBaseURI() TESTS
+    // ============================================
+
+    function test_GetBaseURI_ReturnsCorrectBaseURI() public view {
+        // Verify getter returns the base URI set in constructor
+        string memory baseURI = ticketNFT.getBaseURI();
+        assertEq(baseURI, BASE_URI, "getBaseURI should return correct base URI");
+        assertEq(baseURI, "ipfs://QmTest123/", "Base URI should match constructor value");
+    }
+
+    function test_GetBaseURI_ReflectsUpdates() public {
+        // Verify initial base URI
+        assertEq(ticketNFT.getBaseURI(), BASE_URI, "Initial base URI should be correct");
+        
+        // Owner updates base URI
+        string memory newBaseURI = "ipfs://QmUpdated789/";
+        vm.prank(owner);
+        ticketNFT.setBaseURI(newBaseURI);
+        
+        // Verify getter reflects the update
+        assertEq(ticketNFT.getBaseURI(), newBaseURI, "getBaseURI should return updated base URI");
+    }
+
+    // ============================================
+    // burn() TESTS
+    // ============================================
+
+    function test_Burn_OwnerCanBurnTheirOwnTicket() public {
+        uint256 tokenId = 1;
+        
+        // Setup: Mint ticket to buyer
+        _mintAsEventManager(buyer, tokenId);
+        assertEq(ticketNFT.ownerOf(tokenId), buyer, "Buyer should own the ticket");
+        assertEq(ticketNFT.balanceOf(buyer), 1, "Buyer should have 1 ticket");
+        
+        // Buyer burns their own ticket
+        vm.prank(buyer);
+        vm.expectEmit(true, true, false, false);
+        emit TicketBurned(tokenId, buyer);
+        ticketNFT.burn(tokenId);
+        
+        // Verify ticket no longer exists
+        vm.expectRevert(); // ownerOf reverts for burned tokens
+        ticketNFT.ownerOf(tokenId);
+        assertEq(ticketNFT.balanceOf(buyer), 0, "Buyer should have 0 tickets after burn");
+    }
+
+    function test_Burn_RevertsWhenNonOwnerTriesToBurn() public {
+        uint256 tokenId = 1;
+        
+        // Setup: Mint ticket to buyer
+        _mintAsEventManager(buyer, tokenId);
+        
+        // Attacker tries to burn buyer's ticket
+        vm.prank(attacker);
+        vm.expectRevert("Only ticket owner can burn");
+        ticketNFT.burn(tokenId);
+        
+        // Verify ticket still exists and belongs to buyer
+        assertEq(ticketNFT.ownerOf(tokenId), buyer, "Ticket should still belong to buyer");
+    }
+
+    function test_Burn_RevertsWhenBurningNonExistentToken() public {
+        uint256 nonExistentTokenId = 999;
+        
+        // Attempt to burn non-existent token
+        vm.prank(buyer);
+        vm.expectRevert(); // ownerOf reverts, triggering the burn revert
+        ticketNFT.burn(nonExistentTokenId);
+    }
+
+    function test_Burn_TotalSupplyDoesNotDecrementAfterBurn() public {
+        // Mint 3 tickets
+        _mintAsEventManager(buyer, 1);
+        _mintAsEventManager(buyer2, 2);
+        _mintAsEventManager(attacker, 3);
+        
+        assertEq(ticketNFT.totalSupply(), 3, "Total supply should be 3 after minting");
+        
+        // Buyer burns their ticket
+        vm.prank(buyer);
+        ticketNFT.burn(1);
+        
+        // Total supply stays the same (tracks minted, not circulating)
+        assertEq(ticketNFT.totalSupply(), 3, "Total supply should remain 3 (tracks minted count)");
+        
+        // But balance decrements correctly
+        assertEq(ticketNFT.balanceOf(buyer), 0, "Buyer balance should be 0 after burn");
+        assertEq(ticketNFT.balanceOf(buyer2), 1, "Buyer2 should still have 1 ticket");
+    }
+
+    // Event declaration for burn testing
+    event TicketBurned(uint256 indexed tokenId, address indexed owner);
 }
