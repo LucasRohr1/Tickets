@@ -115,9 +115,9 @@ contract TicketNFTTest is Test {
     // ============================================
 
     function test_Mint_SuccessfullyMintsTicketToUser() public {
+        
         uint256 tokenId = 1;
         
-        // Mint as EventManager (keeping inline due to vm.expectEmit)
         vm.prank(eventManager);
         vm.expectEmit(true, true, false, false);
         emit TicketMinted(buyer, tokenId);
@@ -198,4 +198,76 @@ contract TicketNFTTest is Test {
 
     // Event declaration for testing
     event TicketMinted(address indexed to, uint256 indexed tokenId);
+
+    // ============================================
+    // _checkMarketplace() INDIRECT TESTS
+    // ============================================
+
+    function test_CheckMarketplace_AllowsMarketplaceToTransferTickets() public 
+    {
+        uint256 tokenId = 1;
+
+        // Setup: Mint ticket to buyer
+        _mintAsEventManager(buyer, tokenId);
+        
+        // Buyer approves marketplace to transfer the ticket
+        vm.prank(buyer);
+        ticketNFT.approve(marketplace, tokenId);
+        
+        // Marketplace transfers ticket to buyer2
+        vm.prank(marketplace);
+        ticketNFT.transferFrom(buyer, buyer2, tokenId);
+        
+        // Verify transfer succeeded
+        assertEq(ticketNFT.ownerOf(tokenId), buyer2, "Marketplace should be able to transfer");
+        assertEq(ticketNFT.balanceOf(buyer), 0, "Buyer should have 0 tickets");
+        assertEq(ticketNFT.balanceOf(buyer2), 1, "Buyer2 should have 1 ticket");
+    }
+
+    function test_CheckMarketplace_RevertsWhenOwnerTriesToTransfer() public {
+        uint256 tokenId = 1;
+        
+        // Setup: Mint ticket to buyer
+        _mintAsEventManager(buyer, tokenId);
+        
+        // Owner tries to transfer their own ticket
+        vm.prank(buyer);
+        vm.expectRevert("Tickets are soul-bound: only transferable via Marketplace");
+        ticketNFT.transferFrom(buyer, buyer2, tokenId);
+        
+        // Verify ticket wasn't transferred
+        assertEq(ticketNFT.ownerOf(tokenId), buyer, "Ticket should still belong to buyer");
+    }
+
+    function test_CheckMarketplace_RevertsWhenApprovedAddressTriesToTransfer() public {
+        uint256 tokenId = 1;
+        
+        // Setup: Mint ticket to buyer and approve attacker
+        _mintAsEventManager(buyer, tokenId);
+        vm.prank(buyer);
+        ticketNFT.approve(attacker, tokenId);
+        
+        // Approved address tries to transfer
+        vm.prank(attacker);
+        vm.expectRevert("Tickets are soul-bound: only transferable via Marketplace");
+        ticketNFT.transferFrom(buyer, buyer2, tokenId);
+        
+        // Verify ticket wasn't transferred
+        assertEq(ticketNFT.ownerOf(tokenId), buyer, "Ticket should still belong to buyer");
+    }
+
+    function test_CheckMarketplace_RevertsWhenRandomAttackerTriesToTransfer() public {
+        uint256 tokenId = 1;
+        
+        // Setup: Mint ticket to buyer
+        _mintAsEventManager(buyer, tokenId);
+        
+        // Random attacker tries to transfer (without approval)
+        vm.prank(attacker);
+        vm.expectRevert(); // Will revert with OpenZeppelin's unauthorized error first
+        ticketNFT.transferFrom(buyer, attacker, tokenId);
+        
+        // Verify ticket wasn't transferred
+        assertEq(ticketNFT.ownerOf(tokenId), buyer, "Ticket should still belong to buyer");
+    }
 }

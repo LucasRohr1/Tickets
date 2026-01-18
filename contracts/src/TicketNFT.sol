@@ -118,7 +118,8 @@ contract TicketNFT is ERC721, Ownable {
      * @dev Internal function to check if caller is the Marketplace
      * @dev Reverts if caller is not the Marketplace contract
      */
-    function _checkMarketplace() internal view {
+    function _checkMarketplace() internal view 
+    {
         require(msg.sender == marketplace, "Tickets are soul-bound: only transferable via Marketplace");
     }
 
