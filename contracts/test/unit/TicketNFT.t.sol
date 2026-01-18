@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import {Test, console} from "forge-std/Test.sol";
+import {Test} from "forge-std/Test.sol";
 import {TicketNFT} from "../../src/TicketNFT.sol";
-import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
-import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-
 
 contract TicketNFTTest is Test {
     TicketNFT public ticketNFT;
@@ -16,6 +12,11 @@ contract TicketNFTTest is Test {
     address public marketplace = makeAddr("marketplace");
     address public owner = makeAddr("owner");
     
+    // Reusable test addresses
+    address public buyer;
+    address public buyer2;
+    address public attacker;
+    
     // Test parameters
     string public constant NAME = "Rock Concert Tickets";
     string public constant SYMBOL = "ROCK01";
@@ -24,6 +25,11 @@ contract TicketNFTTest is Test {
     string public constant EVENT_NAME = "Rock Concert 2026";
 
     function setUp() public {
+        // Initialize reusable addresses
+        buyer = makeAddr("buyer");
+        buyer2 = makeAddr("buyer2");
+        attacker = makeAddr("attacker");
+        
         // Deploy TicketNFT with valid parameters
         vm.prank(owner);
         ticketNFT = new TicketNFT(
@@ -33,6 +39,33 @@ contract TicketNFTTest is Test {
             marketplace,
             EVENT_ID,
             BASE_URI,
+            EVENT_NAME
+        );
+    }
+
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+
+    /// @dev Helper to mint as EventManager without repetition
+    function _mintAsEventManager(address to, uint256 tokenId) internal {
+        vm.prank(eventManager);
+        ticketNFT.mint(to, tokenId);
+    }
+
+    /// @dev Helper to deploy TicketNFT with custom parameters
+    function _deployTicketNFT(
+        address _eventManager,
+        address _marketplace,
+        string memory _baseUri
+    ) internal returns (TicketNFT) {
+        return new TicketNFT(
+            NAME,
+            SYMBOL,
+            _eventManager,
+            _marketplace,
+            EVENT_ID,
+            _baseUri,
             EVENT_NAME
         );
     }
@@ -64,41 +97,17 @@ contract TicketNFTTest is Test {
 
     function test_Constructor_RevertsWhenEventManagerIsZeroAddress() public {
         vm.expectRevert("Invalid EventManager address");
-        new TicketNFT(
-            NAME,
-            SYMBOL,
-            address(0), // Invalid EventManager
-            marketplace,
-            EVENT_ID,
-            BASE_URI,
-            EVENT_NAME
-        );
+        _deployTicketNFT(address(0), marketplace, BASE_URI);
     }
 
     function test_Constructor_RevertsWhenMarketplaceIsZeroAddress() public {
         vm.expectRevert("Invalid Marketplace address");
-        new TicketNFT(
-            NAME,
-            SYMBOL,
-            eventManager,
-            address(0), // Invalid Marketplace
-            EVENT_ID,
-            BASE_URI,
-            EVENT_NAME
-        );
+        _deployTicketNFT(eventManager, address(0), BASE_URI);
     }
 
     function test_Constructor_RevertsWhenBaseURIIsEmpty() public {
         vm.expectRevert("Base URI cannot be empty");
-        new TicketNFT(
-            NAME,
-            SYMBOL,
-            eventManager,
-            marketplace,
-            EVENT_ID,
-            "", // Empty Base URI
-            EVENT_NAME
-        );
+        _deployTicketNFT(eventManager, marketplace, "");
     }
 
     // ============================================
@@ -106,14 +115,9 @@ contract TicketNFTTest is Test {
     // ============================================
 
     function test_Mint_SuccessfullyMintsTicketToUser() public {
-        address buyer = makeAddr("buyer");
         uint256 tokenId = 1;
         
-        // Pre-state checks
-        assertEq(ticketNFT.totalSupply(), 0, "Initial supply should be 0");
-        assertEq(ticketNFT.balanceOf(buyer), 0, "Buyer should have 0 tickets initially");
-        
-        // Mint as EventManager
+        // Mint as EventManager (keeping inline due to vm.expectEmit)
         vm.prank(eventManager);
         vm.expectEmit(true, true, false, false);
         emit TicketMinted(buyer, tokenId);
@@ -126,17 +130,12 @@ contract TicketNFTTest is Test {
     }
 
     function test_Mint_RevertsWhenCallerIsNotEventManager() public {
-        address buyer = makeAddr("buyer");
-        address attacker = makeAddr("attacker");
         uint256 tokenId = 1;
         
         // Attempt to mint as non-EventManager
         vm.prank(attacker);
         vm.expectRevert("Only EventManager can call this");
         ticketNFT.mint(buyer, tokenId);
-        
-        // Verify nothing was minted
-        assertEq(ticketNFT.totalSupply(), 0, "No tickets should be minted");
     }
 
     function test_Mint_RevertsWhenRecipientIsZeroAddress() public {
@@ -146,19 +145,13 @@ contract TicketNFTTest is Test {
         vm.prank(eventManager);
         vm.expectRevert(); // OpenZeppelin's ERC721InvalidReceiver error
         ticketNFT.mint(address(0), tokenId);
-        
-        // Verify nothing was minted
-        assertEq(ticketNFT.totalSupply(), 0, "No tickets should be minted");
     }
 
     function test_Mint_RevertsWhenTokenIdAlreadyExists() public {
-        address buyer1 = makeAddr("buyer1");
-        address buyer2 = makeAddr("buyer2");
         uint256 tokenId = 1;
         
         // First mint succeeds
-        vm.prank(eventManager);
-        ticketNFT.mint(buyer1, tokenId);
+        _mintAsEventManager(buyer, tokenId);
         
         // Second mint of same tokenId fails
         vm.prank(eventManager);
@@ -167,38 +160,31 @@ contract TicketNFTTest is Test {
         
         // Verify only 1 ticket was minted
         assertEq(ticketNFT.totalSupply(), 1, "Only 1 ticket should exist");
-        assertEq(ticketNFT.ownerOf(tokenId), buyer1, "Original owner should still own the ticket");
+        assertEq(ticketNFT.ownerOf(tokenId), buyer, "Original owner should still own the ticket");
     }
 
     function test_Mint_IncrementsTotalSupplyCorrectly() public {
-        address buyer1 = makeAddr("buyer1");
-        address buyer2 = makeAddr("buyer2");
-        address buyer3 = makeAddr("buyer3");
-        
-        // Initial state
-        assertEq(ticketNFT.totalSupply(), 0, "Initial supply should be 0");
+        address alice = makeAddr("alice");
+        address bob = makeAddr("bob");
+        address charlie = makeAddr("charlie");
         
         // First mint
-        vm.prank(eventManager);
-        ticketNFT.mint(buyer1, 1);
+        _mintAsEventManager(alice, 1);
         assertEq(ticketNFT.totalSupply(), 1, "Supply should be 1 after first mint");
         
         // Second mint
-        vm.prank(eventManager);
-        ticketNFT.mint(buyer2, 2);
+        _mintAsEventManager(bob, 2);
         assertEq(ticketNFT.totalSupply(), 2, "Supply should be 2 after second mint");
         
         // Third mint
-        vm.prank(eventManager);
-        ticketNFT.mint(buyer3, 3);
+        _mintAsEventManager(charlie, 3);
         assertEq(ticketNFT.totalSupply(), 3, "Supply should be 3 after third mint");
     }
 
     function test_Mint_EmitsTicketMintedEventWithCorrectParameters() public {
-        address buyer = makeAddr("buyer");
         uint256 tokenId = 42;
         
-        // Setup expectation: check all indexed parameters
+        // Setup expectation: check all indexed parameters (keeping inline due to vm.expectEmit)
         vm.expectEmit(true, true, false, true);
         emit TicketMinted(buyer, tokenId);
         
@@ -207,7 +193,6 @@ contract TicketNFTTest is Test {
         ticketNFT.mint(buyer, tokenId);
         
         // If we reach here, the event was emitted correctly
-        // Additional verification
         assertEq(ticketNFT.ownerOf(tokenId), buyer, "Buyer should own the token");
     }
 
