@@ -48,6 +48,9 @@ contract TicketNFT is ERC721, Ownable {
     /// @notice Emitted when a ticket is burned
     event TicketBurned(uint256 indexed tokenId, address indexed owner);
 
+    /// @notice Emitted when a ticket is minted
+    event TicketMinted(address indexed to, uint256 indexed tokenId);
+
     // ============================================
     // MODIFIERS
     // ============================================
@@ -60,17 +63,6 @@ contract TicketNFT is ERC721, Ownable {
         require(msg.sender == EVENT_MANAGER, "Only EventManager can call this");
         _;
     }
-
-    /**
-     * @notice Validates that a token exists before proceeding
-     * @dev Checks if the token has a valid owner (not address(0))
-     * @param tokenId The token ID to validate
-     */
-    modifier tokenIsNotZeroAddress(uint256 tokenId) {
-        require(_ownerOf(tokenId) != address(0), "Token is not zero address");
-        _;
-    }
-
 
     // ============================================
     // CONSTRUCTOR
@@ -119,6 +111,7 @@ contract TicketNFT is ERC721, Ownable {
     function mint(address to, uint256 tokenId) external onlyEventManager {
         _safeMint(to, tokenId);
         _totalMinted++;
+        emit TicketMinted(to, tokenId);
     }
 
     /**
@@ -139,9 +132,9 @@ contract TicketNFT is ERC721, Ownable {
         public
         view
         override
-        tokenIsNotZeroAddress(tokenId)
         returns (string memory)
     {
+        _requireOwned(tokenId); 
         return string(abi.encodePacked(baseTokenURI, tokenId.toString(), ".json"));
     }
 
