@@ -33,6 +33,16 @@ contract TicketNFT is ERC721, Ownable {
     string public eventName;
 
     // ============================================
+    // EVENTS
+    // ============================================
+
+    /// @notice Emitted when marketplace address is updated
+    event MarketplaceUpdated(address indexed oldMarketplace, address indexed newMarketplace);
+
+    /// @notice Emitted when base URI is updated
+    event BaseURIUpdated(string newBaseURI);
+
+    // ============================================
     // MODIFIERS
     // ============================================
 
@@ -126,6 +136,44 @@ contract TicketNFT is ERC721, Ownable {
         returns (string memory)
     {
         return string(abi.encodePacked(baseTokenURI, tokenId.toString(), ".json"));
+    }
+
+    // ============================================
+    // ADMIN FUNCTIONS
+    // ============================================
+
+    /**
+     * @notice Updates the marketplace address
+     * @dev Only owner can call. Needed if marketplace contract is upgraded
+     * @param _newMarketplace New marketplace contract address
+     */
+    function updateMarketplace(address _newMarketplace) external onlyOwner 
+    {
+        require(_newMarketplace != address(0), "Invalid marketplace address");
+        address oldMarketplace = marketplace;
+        marketplace = _newMarketplace;
+        emit MarketplaceUpdated(oldMarketplace, _newMarketplace);
+    }
+
+    /**
+     * @notice Updates the base URI for token metadata
+     * @dev Only owner can call. Useful if migrating IPFS hosting or updating metadata
+     * @param _newBaseURI New IPFS base URI (e.g., "ipfs://QmNewCID/")
+     */
+    function setBaseURI(string memory _newBaseURI) external onlyOwner 
+    {
+        require(bytes(_newBaseURI).length > 0, "Base URI cannot be empty");
+        baseTokenURI = _newBaseURI;
+        emit BaseURIUpdated(_newBaseURI);
+    }
+
+    /**
+     * @notice Returns the current base URI for metadata
+     * @dev Helper function for frontend and debugging
+     * @return The base URI string
+     */
+    function getBaseURI() external view returns (string memory) {
+        return baseTokenURI;
     }
 
     // ============================================
