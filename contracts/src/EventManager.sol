@@ -242,4 +242,92 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
         return eventId;
     }
+
+    /**
+     * @notice Purchase tickets for an event
+     * @dev Transfers USDC from buyer and mints TicketNFT(s). Uses nonReentrant to prevent reentrancy attacks
+     * @param _eventId ID of the event to buy tickets for
+     * @param _seatNumbers Array of seat numbers to purchase (e.g., [1, 5, 42])
+     */
+    function buyTickets(
+        uint256 _eventId,
+        uint256[] calldata _seatNumbers
+    ) external nonReentrant {
+        // ========================================
+        // VALIDATIONS (Checks)
+        // ========================================
+        
+        // Load event into memory (gas optimization)
+        Event storage eventData = events[_eventId];
+        
+        // Validate event exists and is active
+        require(eventData.host != address(0), "Event does not exist");
+        require(eventData.isActive, "Event is not active");
+        
+        // Validate at least one seat is being purchased
+        require(_seatNumbers.length > 0, "Must purchase at least one ticket");
+        
+        // Validate user doesn't exceed max tickets per user
+        uint256 currentUserTickets = userTicketCount[_eventId][msg.sender];
+        require(
+            currentUserTickets + _seatNumbers.length <= eventData.maxTicketsPerUser,
+            "Exceeds max tickets per user"
+        );
+        
+        // Validate all seats are valid and available
+        for (uint256 i = 0; i < _seatNumbers.length; i++) {
+            uint256 seatNumber = _seatNumbers[i];
+            
+            // Check seat number is within capacity
+            require(seatNumber > 0 && seatNumber <= eventData.capacity, "Invalid seat number");
+            
+            // Check seat is not already occupied
+            require(!seatOccupied[_eventId][seatNumber], "Seat already sold");
+            
+            // Check for duplicate seats in the same purchase
+            for (uint256 j = i + 1; j < _seatNumbers.length; j++) {
+                require(_seatNumbers[i] != _seatNumbers[j], "Duplicate seat numbers");
+            }
+        }
+        
+        // Calculate total price
+        uint256 totalPrice = eventData.ticketPrice * _seatNumbers.length;
+        
+        // ========================================
+        // STATE CHANGES (Effects)
+        // ========================================
+        
+        // Mark seats as occupied and mint NFTs
+        for (uint256 i = 0; i < _seatNumbers.length; i++) {
+            uint256 seatNumber = _seatNumbers[i];
+            
+            // Mark seat as occupied
+            seatOccupied[_eventId][seatNumber] = true;
+            
+            // Mint ticket NFT to buyer (tokenId = seat number)
+            ITicketNFT(eventData.ticketNFT).mint(msg.sender, seatNumber);
+        }
+        
+        // Update counters
+        eventData.ticketsSold += _seatNumbers.length;
+        userTicketCount[_eventId][msg.sender] += _seatNumbers.length;
+        
+        // Credit host's withdrawable balance
+        hostBalance[eventData.host] += totalPrice;
+        
+        // ========================================
+        // EXTERNAL INTERACTIONS (Interactions)
+        // ========================================
+        
+        // Transfer USDC from buyer to contract
+        USDC.safeTransferFrom(msg.sender, address(this), totalPrice);
+        
+        // Emit purchase event
+        emit TicketsPurchased(
+            _eventId,
+            msg.sender,
+            _seatNumbers,
+            totalPrice
+        );
+    }
 }
