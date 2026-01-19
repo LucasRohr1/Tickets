@@ -7,6 +7,7 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {TicketNFT} from "./TicketNFT.sol";
 import {ITicketNFT} from "./interfaces/ITicketNFT.sol";
 
@@ -58,8 +59,9 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @notice Mapping of event ID to Event struct
     mapping(uint256 => Event) public events;
 
-    /// @notice Tracks seat availability: eventId => seatNumber => isAvailable
-    mapping(uint256 => mapping(uint256 => bool)) public seatAvailability;
+    /// @notice Tracks occupied seats: eventId => seatNumber => isOccupied
+    /// @dev Default value (false) means seat is available, true means occupied
+    mapping(uint256 => mapping(uint256 => bool)) public seatOccupied;
 
     /// @notice Tracks tickets purchased per user: eventId => user => ticketCount
     mapping(uint256 => mapping(address => uint256)) public userTicketCount;
@@ -163,4 +165,81 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
      * @param newImplementation Address of new implementation contract
      */
     function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
+
+    // ============================================
+    // EVENT MANAGEMENT
+    // ============================================
+
+    /**
+     * @notice Creates a new event and deploys a dedicated TicketNFT contract
+     * @dev Deploys a new TicketNFT instance using direct deployment pattern
+     * @param _name Name of the event (e.g., "Rock Concert 2026")
+     * @param _eventDate Unix timestamp of when the event occurs
+     * @param _capacity Total number of seats available
+     * @param _ticketPrice Price per ticket in USDC (6 decimals)
+     * @param _maxTicketsPerUser Maximum tickets one user can purchase
+     * @return eventId The unique identifier for the created event
+     */
+    function createEvent(
+        string memory _name,
+        uint256 _eventDate,
+        uint256 _capacity,
+        uint256 _ticketPrice,
+        uint256 _maxTicketsPerUser
+    ) external returns (uint256) {
+        
+        require(bytes(_name).length > 0, "Event name cannot be empty");
+        require(_eventDate > block.timestamp, "Event date must be in the future");
+        require(_capacity > 0, "Capacity must be greater than 0");
+        require(_ticketPrice > 0, "Ticket price must be greater than 0");
+        require(_maxTicketsPerUser > 0 && _maxTicketsPerUser <= _capacity, "Invalid max tickets per user");
+        
+        // Generate unique event ID
+        uint256 eventId = nextEventId++;
+
+        // Generate unique symbol for TicketNFT collection
+        string memory symbol = string(abi.encodePacked("EVT", Strings.toString(eventId)));
+
+        // Deploy new TicketNFT contract for this event
+        TicketNFT ticketNFT = new TicketNFT(
+            string(abi.encodePacked(_name, " Tickets")), // name: "Rock Concert 2026 Tickets"
+            symbol,                                       // symbol: "EVT1", "EVT2", etc.
+            address(this),                                // eventManager address
+            marketplace,                                  // marketplace address
+            eventId,                                      // event ID
+            baseTokenURI,                                 // IPFS base URI
+            _name                                         // event name
+        );
+
+        // Store event data
+        events[eventId] = Event({
+            eventId: eventId,
+            host: msg.sender,
+            name: _name,
+            eventDate: _eventDate,
+            capacity: _capacity,
+            ticketPrice: _ticketPrice,
+            maxTicketsPerUser: _maxTicketsPerUser,
+            ticketNFT: address(ticketNFT),
+            isActive: true,
+            ticketsSold: 0
+        });
+
+        // Note: No need to initialize seats - using lazy initialization pattern
+        // Default mapping value (false) means seat is available
+        // Seats are marked as occupied (true) only when purchased
+        
+        // EVENT EMISSION
+        emit EventCreated(
+            eventId,
+            msg.sender,
+            _name,
+            _eventDate,
+            _capacity,
+            _ticketPrice,
+            address(ticketNFT)
+        );
+
+        return eventId;
+    }
 }
