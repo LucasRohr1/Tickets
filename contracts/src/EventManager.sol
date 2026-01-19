@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
@@ -15,7 +16,7 @@ import {ITicketNFT} from "./interfaces/ITicketNFT.sol";
  * @dev Manages event creation, primary ticket sales, and revenue tracking
  *      Uses UUPS upgradeable pattern - only owner can upgrade
  */
-contract EventManager is UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
+contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     // ============================================
@@ -105,6 +106,21 @@ contract EventManager is UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
     event BaseTokenURIUpdated(
         string newBaseURI
     );
+
+    // ============================================
+    // CONSTRUCTOR
+    // ============================================
+
+    /**
+     * @notice Constructor to disable initializers in implementation contract
+     * @dev Prevents initialization of the implementation contract itself
+     *      This is a critical security measure for UUPS upgradeable contracts
+     *      Only the proxy can call initialize(), not the implementation
+     * @custom:oz-upgrades-unsafe-allow constructor
+     */
+    constructor() {
+        _disableInitializers();
+    }
 
     // ============================================
     // INITIALIZATION
