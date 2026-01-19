@@ -41,6 +41,12 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     
     /// @notice Thrown when trying to purchase an already sold seat
     error SeatAlreadySold();
+    
+    /// @notice Thrown when an event's host is trying to withdraw with zero balance
+    error NoBalanceToWithdraw();
+    
+    /// @notice Thrown when providing an invalid address (address(0))
+    error InvalidAddress();
 
     // ============================================
     // STRUCTS
@@ -276,23 +282,17 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         uint256 _eventId,
         uint256[] calldata _seatNumbers
     ) external nonReentrant {
-        // ========================================
-        // OPTIMIZATIONS APPLIED:
-        // - #5: Pre-calculate array length
-        // - #6: Cheap validations first (fail-fast)
-        // - #9: Custom errors instead of strings
-        // ========================================
         
-        // Optimization #5: Cache array length
+        // Gas Optimization: Cache array length
         uint256 length = _seatNumbers.length;
         
-        // Optimization #6: Cheap validation first (fail-fast)
+        // Gas Optimization: Cheap validation first (fail-fast)
         if (length == 0) revert InvalidTicketQuantity();
         
         // Load event from storage
         Event storage eventData = events[_eventId];
         
-        // Optimization #6: Check existence before other storage reads
+        // Gas Optimization: Check existence before other storage reads
         if (eventData.host == address(0)) revert EventDoesNotExist();
         if (!eventData.isActive) revert EventNotActive();
         
@@ -305,20 +305,14 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
             revert ExceedsMaxTicketsPerUser();
         }
         
-        // ========================================
-        // Optimization #3: Cache storage variables
+        // Gas Optimization: Cache storage variables
         // Read once from storage, use multiple times from memory
-        // ========================================
         uint256 capacity = eventData.capacity;
         uint256 ticketPrice = eventData.ticketPrice;
         address ticketNFT = eventData.ticketNFT;
         address host = eventData.host;
         
-        // ========================================
-        // Optimization #2: Single loop (validate + process)
-        // Optimization #1: No O(n²) duplicate check
         // The seatOccupied mapping naturally detects duplicates
-        // ========================================
         for (uint256 i = 0; i < length; ) {
             uint256 seatNumber = _seatNumbers[i];
             
@@ -334,7 +328,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
             // Mint ticket NFT to buyer (tokenId = seat number)
             ITicketNFT(ticketNFT).mint(msg.sender, seatNumber);
             
-            // Optimization #4: Unchecked increment (safe in loops)
+            // Gas Optimization: Unchecked increment (safe in loops)
             unchecked {
                 ++i;
             }
@@ -354,4 +348,66 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         // Emit purchase event
         emit TicketsPurchased(_eventId, msg.sender, _seatNumbers, totalPrice);
     }
+
+    // ============================================
+    // WITHDRAWAL FUNCTIONS
+    // ============================================
+
+    /**
+     * @notice Allows event hosts to withdraw their accumulated USDC balance
+     * @dev Uses pull pattern for security. Follows CEI pattern to prevent reentrancy
+     */
+    function withdrawHostBalance() external nonReentrant {
+        // Gas Optimization: Cache storage read
+        uint256 amount = hostBalance[msg.sender];
+        
+        // Validate balance exists
+        if (amount == 0) revert NoBalanceToWithdraw();
+        
+        // Reset balance BEFORE transfer (CEI pattern + reentrancy protection)
+        hostBalance[msg.sender] = 0;
+        
+        // Transfer USDC to host (Interactions last)
+        USDC.safeTransfer(msg.sender, amount);
+        
+        // Emit withdrawal event
+        emit HostWithdrawal(msg.sender, amount);
+    }
+
+    // ============================================
+    // ADMIN FUNCTIONS
+    // ============================================
+
+    /**
+     * @notice Updates the marketplace contract address
+     * @dev Only owner can call. Needed for marketplace upgrades
+     * @param _newMarketplace New marketplace contract address
+     */
+    function updateMarketplace(address _newMarketplace) external onlyOwner {
+        // Validate address
+        if (_newMarketplace == address(0)) revert InvalidAddress();
+    
+        address oldMarketplace = marketplace;
+        
+        // Update marketplace address
+        marketplace = _newMarketplace;
+        emit MarketplaceUpdated(oldMarketplace, _newMarketplace);
+    }
+
+    /**
+     * @notice Updates the base URI for IPFS metadata
+     * @dev Only owner can call. Useful if migrating IPFS hosting
+     * @param _newBaseURI New IPFS base URI (e.g., "ipfs://QmNewCID/")
+     */
+    function setBaseTokenURI(string memory _newBaseURI) external onlyOwner {
+        // Validate URI is not empty
+        if (bytes(_newBaseURI).length == 0) revert InvalidAddress();
+        
+        // Update base URI
+        baseTokenURI = _newBaseURI;
+        
+        // Emit update event
+        emit BaseTokenURIUpdated(_newBaseURI);
+    }
+
 }
