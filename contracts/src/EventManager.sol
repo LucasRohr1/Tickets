@@ -21,6 +21,28 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     using SafeERC20 for IERC20;
 
     // ============================================
+    // CUSTOM ERRORS
+    // ============================================
+
+    /// @notice Thrown when trying to operate on a non-existent event
+    error EventDoesNotExist();
+    
+    /// @notice Thrown when trying to buy tickets for an inactive event
+    error EventNotActive();
+    
+    /// @notice Thrown when ticket quantity is invalid (0 or exceeds capacity)
+    error InvalidTicketQuantity();
+    
+    /// @notice Thrown when user tries to purchase more than maxTicketsPerUser
+    error ExceedsMaxTicketsPerUser();
+    
+    /// @notice Thrown when seat number is out of valid range
+    error InvalidSeatNumber();
+    
+    /// @notice Thrown when trying to purchase an already sold seat
+    error SeatAlreadySold();
+
+    // ============================================
     // STRUCTS
     // ============================================
 
@@ -246,6 +268,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /**
      * @notice Purchase tickets for an event
      * @dev Transfers USDC from buyer and mints TicketNFT(s). Uses nonReentrant to prevent reentrancy attacks
+     *      Optimized for gas efficiency: single loop, cached storage, custom errors
      * @param _eventId ID of the event to buy tickets for
      * @param _seatNumbers Array of seat numbers to purchase (e.g., [1, 5, 42])
      */
@@ -254,80 +277,81 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         uint256[] calldata _seatNumbers
     ) external nonReentrant {
         // ========================================
-        // VALIDATIONS (Checks)
+        // OPTIMIZATIONS APPLIED:
+        // - #5: Pre-calculate array length
+        // - #6: Cheap validations first (fail-fast)
+        // - #9: Custom errors instead of strings
         // ========================================
         
-        // Load event into memory (gas optimization)
+        // Optimization #5: Cache array length
+        uint256 length = _seatNumbers.length;
+        
+        // Optimization #6: Cheap validation first (fail-fast)
+        if (length == 0) revert InvalidTicketQuantity();
+        
+        // Load event from storage
         Event storage eventData = events[_eventId];
         
-        // Validate event exists and is active
-        require(eventData.host != address(0), "Event does not exist");
-        require(eventData.isActive, "Event is not active");
+        // Optimization #6: Check existence before other storage reads
+        if (eventData.host == address(0)) revert EventDoesNotExist();
+        if (!eventData.isActive) revert EventNotActive();
         
-        // Validate at least one seat is being purchased
-        require(_seatNumbers.length > 0, "Must purchase at least one ticket");
+        // Validate ticket quantity doesn't exceed capacity
+        if (length > eventData.capacity) revert InvalidTicketQuantity();
         
         // Validate user doesn't exceed max tickets per user
         uint256 currentUserTickets = userTicketCount[_eventId][msg.sender];
-        require(
-            currentUserTickets + _seatNumbers.length <= eventData.maxTicketsPerUser,
-            "Exceeds max tickets per user"
-        );
-        
-        // Validate all seats are valid and available
-        for (uint256 i = 0; i < _seatNumbers.length; i++) {
-            uint256 seatNumber = _seatNumbers[i];
-            
-            // Check seat number is within capacity
-            require(seatNumber > 0 && seatNumber <= eventData.capacity, "Invalid seat number");
-            
-            // Check seat is not already occupied
-            require(!seatOccupied[_eventId][seatNumber], "Seat already sold");
-            
-            // Check for duplicate seats in the same purchase
-            for (uint256 j = i + 1; j < _seatNumbers.length; j++) {
-                require(_seatNumbers[i] != _seatNumbers[j], "Duplicate seat numbers");
-            }
+        if (currentUserTickets + length > eventData.maxTicketsPerUser) {
+            revert ExceedsMaxTicketsPerUser();
         }
         
-        // Calculate total price
-        uint256 totalPrice = eventData.ticketPrice * _seatNumbers.length;
+        // ========================================
+        // Optimization #3: Cache storage variables
+        // Read once from storage, use multiple times from memory
+        // ========================================
+        uint256 capacity = eventData.capacity;
+        uint256 ticketPrice = eventData.ticketPrice;
+        address ticketNFT = eventData.ticketNFT;
+        address host = eventData.host;
         
         // ========================================
-        // STATE CHANGES (Effects)
+        // Optimization #2: Single loop (validate + process)
+        // Optimization #1: No O(n²) duplicate check
+        // The seatOccupied mapping naturally detects duplicates
         // ========================================
-        
-        // Mark seats as occupied and mint NFTs
-        for (uint256 i = 0; i < _seatNumbers.length; i++) {
+        for (uint256 i = 0; i < length; ) {
             uint256 seatNumber = _seatNumbers[i];
+            
+            // Validate seat number is within valid range
+            if (seatNumber == 0 || seatNumber > capacity) revert InvalidSeatNumber();
+            
+            // Validate seat is available (also catches duplicates in same tx)
+            if (seatOccupied[_eventId][seatNumber]) revert SeatAlreadySold();
             
             // Mark seat as occupied
             seatOccupied[_eventId][seatNumber] = true;
             
             // Mint ticket NFT to buyer (tokenId = seat number)
-            ITicketNFT(eventData.ticketNFT).mint(msg.sender, seatNumber);
+            ITicketNFT(ticketNFT).mint(msg.sender, seatNumber);
+            
+            // Optimization #4: Unchecked increment (safe in loops)
+            unchecked {
+                ++i;
+            }
         }
         
         // Update counters
-        eventData.ticketsSold += _seatNumbers.length;
-        userTicketCount[_eventId][msg.sender] += _seatNumbers.length;
+        eventData.ticketsSold += length;
+        userTicketCount[_eventId][msg.sender] += length;
         
-        // Credit host's withdrawable balance
-        hostBalance[eventData.host] += totalPrice;
+        // Calculate total price and credit host
+        uint256 totalPrice = ticketPrice * length;
+        hostBalance[host] += totalPrice;
         
-        // ========================================
-        // EXTERNAL INTERACTIONS (Interactions)
-        // ========================================
-        
-        // Transfer USDC from buyer to contract
+        // Transfer USDC from buyer to contract (CEI: Interactions last)
         USDC.safeTransferFrom(msg.sender, address(this), totalPrice);
         
         // Emit purchase event
-        emit TicketsPurchased(
-            _eventId,
-            msg.sender,
-            _seatNumbers,
-            totalPrice
-        );
+        emit TicketsPurchased(_eventId, msg.sender, _seatNumbers, totalPrice);
     }
 }
