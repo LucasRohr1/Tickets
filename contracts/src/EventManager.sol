@@ -4,7 +4,6 @@ pragma solidity ^0.8.20;
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
@@ -16,8 +15,9 @@ import {ITicketNFT} from "./interfaces/ITicketNFT.sol";
  * @notice Main orchestrator for Web3 ticketing platform
  * @dev Manages event creation, primary ticket sales, and revenue tracking
  *      Uses UUPS upgradeable pattern - only owner can upgrade
+ *      Reentrancy protection via CEI (Checks-Effects-Interactions) pattern
  */
-contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
+contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     using SafeERC20 for IERC20;
 
     // ============================================
@@ -273,7 +273,8 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
     /**
      * @notice Purchase tickets for an event
-     * @dev Transfers USDC from buyer and mints TicketNFT(s). Uses nonReentrant to prevent reentrancy attacks
+     * @dev Transfers USDC from buyer and mints TicketNFT(s)
+     *      Protected against reentrancy via CEI pattern: state changes before external calls
      *      Optimized for gas efficiency: single loop, cached storage, custom errors
      * @param _eventId ID of the event to buy tickets for
      * @param _seatNumbers Array of seat numbers to purchase (e.g., [1, 5, 42])
@@ -281,7 +282,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     function buyTickets(
         uint256 _eventId,
         uint256[] calldata _seatNumbers
-    ) external nonReentrant {
+    ) external {
         
         // Gas Optimization: Cache array length
         uint256 length = _seatNumbers.length;
@@ -355,19 +356,21 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
     /**
      * @notice Allows event hosts to withdraw their accumulated USDC balance
-     * @dev Uses pull pattern for security. Follows CEI pattern to prevent reentrancy
+     * @dev Uses pull pattern for security. Protected against reentrancy via CEI pattern:
+     *      Balance is reset to 0 BEFORE external USDC transfer (Effects → Interactions)
+     *      Gas optimized: cached balance read, custom errors
      */
-    function withdrawHostBalance() external nonReentrant {
+    function withdrawHostBalance() external {
         // Gas Optimization: Cache storage read
         uint256 amount = hostBalance[msg.sender];
         
-        // Validate balance exists
+        // Validate balance exists (Checks)
         if (amount == 0) revert NoBalanceToWithdraw();
         
-        // Reset balance BEFORE transfer (CEI pattern + reentrancy protection)
+        // Reset balance BEFORE transfer (Effects - reentrancy protection)
         hostBalance[msg.sender] = 0;
         
-        // Transfer USDC to host (Interactions last)
+        // Transfer USDC to host (Interactions - external call last)
         USDC.safeTransfer(msg.sender, amount);
         
         // Emit withdrawal event
@@ -416,7 +419,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
     /**
      * @notice Returns complete event information
-     * @dev Helper function for frontend - more convenient than accessing mapping directly
+     * @dev Helper function for frontend 
      * @param _eventId The event ID to query
      * @return Event struct with all event data
      */
@@ -456,7 +459,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
     /**
      * @notice Returns the withdrawable USDC balance for a host
-     * @dev Helper function for frontend - same as accessing hostBalance mapping
+     * @dev Helper function for frontend 
      * @param _host The host address to query
      * @return USDC balance available for withdrawal (6 decimals)
      */
