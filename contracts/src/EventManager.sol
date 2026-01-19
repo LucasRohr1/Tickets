@@ -410,4 +410,73 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         emit BaseTokenURIUpdated(_newBaseURI);
     }
 
+    // ============================================
+    // VIEW FUNCTIONS (Frontend Helpers)
+    // ============================================
+
+    /**
+     * @notice Returns complete event information
+     * @dev Helper function for frontend - more convenient than accessing mapping directly
+     * @param _eventId The event ID to query
+     * @return Event struct with all event data
+     */
+    function getEvent(uint256 _eventId) external view returns (Event memory) {
+        return events[_eventId];
+    }
+
+    /**
+     * @notice Checks if a specific seat is available for purchase
+     * @dev Gas efficient: single storage read, returns inverted value
+     * @param _eventId The event ID
+     * @param _seatNumber The seat number to check
+     * @return True if seat is available, false if occupied
+     */
+    function isSeatAvailable(uint256 _eventId, uint256 _seatNumber) 
+        external 
+        view 
+        returns (bool) 
+    {
+        return !seatOccupied[_eventId][_seatNumber];
+    }
+
+    /**
+     * @notice Returns the number of tickets a user has purchased for an event
+     * @dev Helper function for frontend to check user's ticket count
+     * @param _eventId The event ID
+     * @param _user The user address to query
+     * @return Number of tickets purchased by the user
+     */
+    function getUserTicketCount(uint256 _eventId, address _user) 
+        external 
+        view 
+        returns (uint256) 
+    {
+        return userTicketCount[_eventId][_user];
+    }
+
+    /**
+     * @notice Returns the withdrawable USDC balance for a host
+     * @dev Helper function for frontend - same as accessing hostBalance mapping
+     * @param _host The host address to query
+     * @return USDC balance available for withdrawal (6 decimals)
+     */
+    function getHostBalance(address _host) external view returns (uint256) {
+        return hostBalance[_host];
+    }
+
+    /**
+     * @notice Returns the number of available seats remaining for an event
+     * @dev Gas efficient: calculated from stored values without iteration
+     * @param _eventId The event ID
+     * @return Number of seats still available for purchase
+     */
+    function getAvailableSeatsCount(uint256 _eventId) 
+        external 
+        view 
+        returns (uint256) 
+    {
+        Event storage eventData = events[_eventId];
+        return eventData.capacity - eventData.ticketsSold;
+    }
+
 }
