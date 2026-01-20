@@ -46,6 +46,11 @@ contract EventManagerTest is Test {
         uint256 totalPrice
     );
 
+    event HostWithdrawal(
+        address indexed host,
+        uint256 amount
+    );
+
     function setUp() public {
         // Deploy mock contracts
         mockUSDC = makeAddr("mockUSDC");
@@ -370,6 +375,267 @@ contract EventManagerTest is Test {
         // Verify event was created and has ticketNFT
         EventManager.Event memory eventData = eventManager.getEvent(eventId);
         assertTrue(eventData.ticketNFT != address(0), "TicketNFT should be deployed");
+    }
+
+       // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    function createTestEvent() internal returns (uint256 eventId) {
+        vm.prank(host);
+        eventId = eventManager.createEvent(
+            "Test Concert",
+            block.timestamp + 30 days,
+            100,     // capacity
+            50e6,    // 50 USDC per ticket
+            10       // max 10 tickets per user
+        );
+    }
+
+    // ============================================
+    // BUY TICKETS TESTS - Success Case
+    // ============================================
+    
+    function test_BuyTickets_Success() public {
+        // Create event
+        uint256 eventId = createTestEvent();
+        
+        // Setup: Mock USDC approval and transfer
+        uint256[] memory seats = new uint256[](2);
+        seats[0] = 1;
+        seats[1] = 2;
+        uint256 totalPrice = 100e6; // 2 tickets * 50 USDC
+        
+        // Mock USDC to allow transfer
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector, buyer, address(eventManager), totalPrice),
+            abi.encode(true)
+        );
+        
+        // Buy tickets
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify tickets were sold
+        EventManager.Event memory eventData = eventManager.getEvent(eventId);
+        assertEq(eventData.ticketsSold, 2, "Tickets sold should be 2");
+        
+        // Verify user ticket count
+        assertEq(eventManager.getUserTicketCount(eventId, buyer), 2, "User should have 2 tickets");
+        
+        // Verify host balance
+        assertEq(eventManager.getHostBalance(host), totalPrice, "Host balance incorrect");
+        
+        // Verify seats are occupied
+        assertFalse(eventManager.isSeatAvailable(eventId, 1), "Seat 1 should be occupied");
+        assertFalse(eventManager.isSeatAvailable(eventId, 2), "Seat 2 should be occupied");
+    }
+
+    // ============================================
+    // BUY TICKETS TESTS - Validations
+    // ============================================
+    
+    function test_BuyTickets_RevertsIf_QuantityIsZero() public {
+        uint256 eventId = createTestEvent();
+        
+        uint256[] memory emptySeats = new uint256[](0);
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.InvalidTicketQuantity.selector);
+        eventManager.buyTickets(eventId, emptySeats);
+    }
+    
+    function test_BuyTickets_RevertsIf_EventDoesNotExist() public {
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 1;
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.EventDoesNotExist.selector);
+        eventManager.buyTickets(999, seats); // Non-existent event
+    }
+    
+    function test_BuyTickets_RevertsIf_SeatNumberIsZero() public {
+        uint256 eventId = createTestEvent();
+        
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 0; // Invalid seat number
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.InvalidSeatNumber.selector);
+        eventManager.buyTickets(eventId, seats);
+    }
+    
+    function test_BuyTickets_RevertsIf_SeatNumberExceedsCapacity() public {
+        uint256 eventId = createTestEvent();
+        
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 101; // Capacity is 100
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.InvalidSeatNumber.selector);
+        eventManager.buyTickets(eventId, seats);
+    }
+    
+    function test_BuyTickets_RevertsIf_SeatAlreadySold() public {
+        uint256 eventId = createTestEvent();
+        
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 5;
+        
+        // Mock USDC for first purchase
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // First buyer purchases seat 5
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Second buyer tries to purchase same seat
+        address buyer2 = makeAddr("buyer2");
+        vm.prank(buyer2);
+        vm.expectRevert(EventManager.SeatAlreadySold.selector);
+        eventManager.buyTickets(eventId, seats);
+    }
+    
+    function test_BuyTickets_RevertsIf_ExceedsMaxTicketsPerUser() public {
+        uint256 eventId = createTestEvent();
+        // Max tickets per user is 10
+        
+        // Try to buy 11 tickets
+        uint256[] memory seats = new uint256[](11);
+        for (uint256 i = 0; i < 11; i++) {
+            seats[i] = i + 1;
+        }
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.ExceedsMaxTicketsPerUser.selector);
+        eventManager.buyTickets(eventId, seats);
+    }
+    
+    function test_BuyTickets_RevertsIf_ExceedsMaxTicketsAcrossMultiplePurchases() public {
+        uint256 eventId = createTestEvent();
+        // Max tickets per user is 10
+        
+        // Mock USDC
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // First purchase: 6 tickets
+        uint256[] memory seats1 = new uint256[](6);
+        for (uint256 i = 0; i < 6; i++) {
+            seats1[i] = i + 1;
+        }
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats1);
+        
+        // Second purchase: try to buy 5 more (would total 11)
+        uint256[] memory seats2 = new uint256[](5);
+        for (uint256 i = 0; i < 5; i++) {
+            seats2[i] = i + 10;
+        }
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.ExceedsMaxTicketsPerUser.selector);
+        eventManager.buyTickets(eventId, seats2);
+    }
+
+    // ============================================
+    // WITHDRAW HOST BALANCE TESTS - Success Case
+    // ============================================
+    
+    function test_WithdrawHostBalance_Success() public {
+        // Setup: Create event and simulate ticket sales
+        uint256 eventId = createTestEvent();
+        uint256 ticketPrice = 50e6; // 50 USDC
+        uint256[] memory seats = new uint256[](2);
+        seats[0] = 1;
+        seats[1] = 2;
+        uint256 expectedBalance = ticketPrice * 2; // 100 USDC
+        
+        // Mock USDC transferFrom for ticket purchase
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector, buyer, address(eventManager), expectedBalance),
+            abi.encode(true)
+        );
+        
+        // Buyer purchases tickets (this credits host balance)
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify host balance before withdrawal
+        assertEq(eventManager.getHostBalance(host), expectedBalance, "Host balance incorrect before withdrawal");
+        
+        // Mock USDC transfer for withdrawal
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transfer.selector, host, expectedBalance),
+            abi.encode(true)
+        );
+        
+        // Host withdraws balance
+        vm.prank(host);
+        eventManager.withdrawHostBalance();
+        
+        // Verify balance is now zero
+        assertEq(eventManager.getHostBalance(host), 0, "Host balance should be 0 after withdrawal");
+    }
+
+    // ============================================
+    // WITHDRAW HOST BALANCE TESTS - Revert Cases
+    // ============================================
+    
+    function test_WithdrawHostBalance_RevertsIf_BalanceIsZero() public {
+        // Host with no balance tries to withdraw
+        vm.prank(host);
+        vm.expectRevert(EventManager.NoBalanceToWithdraw.selector);
+        eventManager.withdrawHostBalance();
+    }
+
+    // ============================================
+    // WITHDRAW HOST BALANCE TESTS - Event Emission
+    // ============================================
+    
+    function test_WithdrawHostBalance_EmitsHostWithdrawal() public {
+        // Setup: Create event and simulate ticket sale
+        uint256 eventId = createTestEvent();
+        uint256 ticketPrice = 50e6;
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 1;
+        
+        // Mock USDC for ticket purchase
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buyer purchases ticket
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        uint256 expectedAmount = ticketPrice;
+        
+        // Mock USDC for withdrawal
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transfer.selector, host, expectedAmount),
+            abi.encode(true)
+        );
+        
+        // Expect HostWithdrawal event
+        vm.expectEmit(true, false, false, true);
+        emit HostWithdrawal(host, expectedAmount);
+        
+        // Host withdraws
+        vm.prank(host);
+        eventManager.withdrawHostBalance();
     }
 
 }
