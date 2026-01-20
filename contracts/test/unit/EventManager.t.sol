@@ -51,6 +51,11 @@ contract EventManagerTest is Test {
         uint256 amount
     );
 
+    event MarketplaceUpdated(
+        address indexed oldMarketplace,
+        address indexed newMarketplace
+    );
+
     function setUp() public {
         // Deploy mock contracts
         mockUSDC = makeAddr("mockUSDC");
@@ -636,6 +641,111 @@ contract EventManagerTest is Test {
         // Host withdraws
         vm.prank(host);
         eventManager.withdrawHostBalance();
+    }
+
+    // ============================================
+    // UPDATE MARKETPLACE TESTS - Success Case
+    // ============================================
+    
+    function test_UpdateMarketplace_Success() public {
+        // Setup: Create a new marketplace address
+        address newMarketplace = makeAddr("newMarketplace");
+        
+        // Get old marketplace address
+        address oldMarketplace = eventManager.marketplace();
+        assertEq(oldMarketplace, mockMarketplace, "Initial marketplace incorrect");
+        
+        // Owner updates marketplace
+        vm.prank(owner);
+        eventManager.updateMarketplace(newMarketplace);
+        
+        // Verify marketplace was updated
+        assertEq(eventManager.marketplace(), newMarketplace, "Marketplace not updated");
+    }
+
+    // ============================================
+    // UPDATE MARKETPLACE TESTS - Access Control
+    // ============================================
+    
+    function test_UpdateMarketplace_RevertsIf_CallerIsNotOwner() public {
+        // Setup: Non-owner tries to update marketplace
+        address newMarketplace = makeAddr("newMarketplace");
+        address nonOwner = makeAddr("nonOwner");
+        
+        // Non-owner tries to update (should revert with OwnableUnauthorizedAccount)
+        vm.prank(nonOwner);
+        vm.expectRevert();
+        eventManager.updateMarketplace(newMarketplace);
+    }
+
+    // ============================================
+    // UPDATE MARKETPLACE TESTS - Validation
+    // ============================================
+    
+    function test_UpdateMarketplace_RevertsIf_AddressIsZero() public {
+        // Owner tries to set marketplace to address(0)
+        vm.prank(owner);
+        vm.expectRevert(EventManager.InvalidAddress.selector);
+        eventManager.updateMarketplace(address(0));
+    }
+
+    // ============================================
+    // UPDATE MARKETPLACE TESTS - Event Emission
+    // ============================================
+    
+    function test_UpdateMarketplace_EmitsMarketplaceUpdated() public {
+        // Setup: Create new marketplace address
+        address newMarketplace = makeAddr("newMarketplace");
+        address oldMarketplace = eventManager.marketplace();
+        
+        // Expect MarketplaceUpdated event
+        vm.expectEmit(true, true, false, false);
+        emit MarketplaceUpdated(oldMarketplace, newMarketplace);
+        
+        // Owner updates marketplace
+        vm.prank(owner);
+        eventManager.updateMarketplace(newMarketplace);
+    }
+
+    // ============================================
+    // UPDATE MARKETPLACE TESTS - Edge Cases
+    // ============================================
+    
+    function test_UpdateMarketplace_CanUpdateMultipleTimes() public {
+        // First update
+        address marketplace1 = makeAddr("marketplace1");
+        vm.prank(owner);
+        eventManager.updateMarketplace(marketplace1);
+        assertEq(eventManager.marketplace(), marketplace1, "First update failed");
+        
+        // Second update
+        address marketplace2 = makeAddr("marketplace2");
+        vm.prank(owner);
+        eventManager.updateMarketplace(marketplace2);
+        assertEq(eventManager.marketplace(), marketplace2, "Second update failed");
+        
+        // Third update
+        address marketplace3 = makeAddr("marketplace3");
+        vm.prank(owner);
+        eventManager.updateMarketplace(marketplace3);
+        assertEq(eventManager.marketplace(), marketplace3, "Third update failed");
+    }
+
+    function test_UpdateMarketplace_EventEmitsOldAndNewAddresses() public {
+        // Setup: Update marketplace once
+        address marketplace1 = makeAddr("marketplace1");
+        vm.prank(owner);
+        eventManager.updateMarketplace(marketplace1);
+        
+        // Now update again and verify event contains correct old address
+        address marketplace2 = makeAddr("marketplace2");
+        
+        // Expect event with marketplace1 as old address
+        vm.expectEmit(true, true, false, false);
+        emit MarketplaceUpdated(marketplace1, marketplace2);
+        
+        vm.prank(owner);
+        eventManager.updateMarketplace(marketplace2);
     }
 
 }
