@@ -14,6 +14,14 @@ contract EventManagerV2 is EventManager {
     }
 }
 
+// Test harness that exposes internal state modification for testing
+contract EventManagerHarness is EventManager {
+    // Allows tests to deactivate an event
+    function setEventActive(uint256 _eventId, bool _isActive) external {
+        events[_eventId].isActive = _isActive;
+    }
+}
+
 contract EventManagerTest is Test {
     EventManager public eventManager;
     EventManager public implementation;
@@ -54,6 +62,10 @@ contract EventManagerTest is Test {
     event MarketplaceUpdated(
         address indexed oldMarketplace,
         address indexed newMarketplace
+    );
+
+    event BaseTokenURIUpdated(
+        string newBaseURI
     );
 
     function setUp() public {
@@ -550,6 +562,79 @@ contract EventManagerTest is Test {
         eventManager.buyTickets(eventId, seats2);
     }
 
+    function test_BuyTickets_RevertsIf_EventNotActive() public {
+        // Deploy harness version for this specific test
+        EventManagerHarness harnessImpl = new EventManagerHarness();
+        
+        bytes memory initData = abi.encodeWithSelector(
+            EventManager.initialize.selector,
+            mockUSDC,
+            mockMarketplace,
+            baseTokenURI
+        );
+        
+        vm.prank(owner);
+        ERC1967Proxy harnessProxy = new ERC1967Proxy(address(harnessImpl), initData);
+        EventManagerHarness harness = EventManagerHarness(address(harnessProxy));
+        
+        // Create event using harness
+        vm.prank(host);
+        uint256 eventId = harness.createEvent(
+            "Test Concert",
+            block.timestamp + 30 days,
+            100,
+            50e6,
+            10
+        );
+        
+        // Verify event is active
+        EventManager.Event memory eventData = harness.getEvent(eventId);
+        assertTrue(eventData.isActive, "Event should be active initially");
+        
+        // Deactivate the event using harness function
+        harness.setEventActive(eventId, false);
+        
+        // Verify event is now inactive
+        eventData = harness.getEvent(eventId);
+        assertFalse(eventData.isActive, "Event should be inactive after deactivation");
+        
+        // Try to buy tickets for inactive event
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 1;
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.EventNotActive.selector);
+        harness.buyTickets(eventId, seats);
+    }
+
+    function test_BuyTickets_RevertsIf_DuplicateSeatNumbers() public {
+        uint256 eventId = createTestEvent();
+        
+        // Try to buy the same seat twice in one transaction
+        uint256[] memory seats = new uint256[](3);
+        seats[0] = 5;
+        seats[1] = 10;
+        seats[2] = 5;  // Duplicate of seat 5
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.SeatAlreadySold.selector);
+        eventManager.buyTickets(eventId, seats);
+    }
+
+    function test_BuyTickets_RevertsIf_AllSeatsDuplicate() public {
+        uint256 eventId = createTestEvent();
+        
+        // All seats are duplicates
+        uint256[] memory seats = new uint256[](3);
+        seats[0] = 1;
+        seats[1] = 1;  // Duplicate
+        seats[2] = 1;  // Duplicate
+        
+        vm.prank(buyer);
+        vm.expectRevert(EventManager.SeatAlreadySold.selector);
+        eventManager.buyTickets(eventId, seats);
+    }
+
     // ============================================
     // WITHDRAW HOST BALANCE TESTS - Success Case
     // ============================================
@@ -746,6 +831,401 @@ contract EventManagerTest is Test {
         
         vm.prank(owner);
         eventManager.updateMarketplace(marketplace2);
+    }
+
+    // ============================================
+    // SET BASE TOKEN URI TESTS - Success Case
+    // ============================================
+    
+    function test_SetBaseTokenURI_Success() public {
+        // Setup: Create new IPFS URI
+        string memory newBaseURI = "ipfs://QmNewHash123/";
+        
+        // Get old base URI
+        string memory oldBaseURI = eventManager.baseTokenURI();
+        assertEq(oldBaseURI, baseTokenURI, "Initial base URI incorrect");
+        
+        // Owner updates base URI
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(newBaseURI);
+        
+        // Verify base URI was updated
+        assertEq(eventManager.baseTokenURI(), newBaseURI, "Base URI not updated");
+    }
+
+    // ============================================
+    // SET BASE TOKEN URI TESTS - Access Control
+    // ============================================
+    
+    function test_SetBaseTokenURI_RevertsIf_CallerIsNotOwner() public {
+        // Setup: Non-owner tries to update base URI
+        string memory newBaseURI = "ipfs://QmNewHash/";
+        address nonOwner = makeAddr("nonOwner");
+        
+        // Non-owner tries to update (should revert)
+        vm.prank(nonOwner);
+        vm.expectRevert();
+        eventManager.setBaseTokenURI(newBaseURI);
+    }
+
+    // ============================================
+    // SET BASE TOKEN URI TESTS - Validation
+    // ============================================
+    
+    function test_SetBaseTokenURI_RevertsIf_URIIsEmpty() public {
+        // Owner tries to set empty URI
+        vm.prank(owner);
+        vm.expectRevert(EventManager.InvalidAddress.selector);
+        eventManager.setBaseTokenURI("");
+    }
+
+    // ============================================
+    // SET BASE TOKEN URI TESTS - Event Emission
+    // ============================================
+    
+    function test_SetBaseTokenURI_EmitsBaseTokenURIUpdated() public {
+        // Setup: Create new URI
+        string memory newBaseURI = "ipfs://QmNewIPFSHash/";
+        
+        // Expect BaseTokenURIUpdated event
+        vm.expectEmit(false, false, false, true);
+        emit BaseTokenURIUpdated(newBaseURI);
+        
+        // Owner updates base URI
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(newBaseURI);
+    }
+
+    // ============================================
+    // SET BASE TOKEN URI TESTS - Edge Cases
+    // ============================================
+    
+    function test_SetBaseTokenURI_CanUpdateMultipleTimes() public {
+        // Scenario: Migrating IPFS hosting multiple times
+        
+        // First update
+        string memory uri1 = "ipfs://QmFirstHost/";
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(uri1);
+        assertEq(eventManager.baseTokenURI(), uri1, "First update failed");
+        
+        // Second update (migrate to new IPFS provider)
+        string memory uri2 = "ipfs://QmSecondHost/";
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(uri2);
+        assertEq(eventManager.baseTokenURI(), uri2, "Second update failed");
+        
+        // Third update (migrate again)
+        string memory uri3 = "ipfs://QmThirdHost/";
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(uri3);
+        assertEq(eventManager.baseTokenURI(), uri3, "Third update failed");
+    }
+
+    function test_SetBaseTokenURI_WorksWithDifferentIPFSFormats() public {
+        // Test with standard IPFS format
+        string memory ipfsURI = "ipfs://QmHash123/";
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(ipfsURI);
+        assertEq(eventManager.baseTokenURI(), ipfsURI, "IPFS URI failed");
+        
+        // Test with HTTP gateway format
+        string memory httpURI = "https://ipfs.io/ipfs/QmHash456/";
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(httpURI);
+        assertEq(eventManager.baseTokenURI(), httpURI, "HTTP URI failed");
+        
+        // Test with custom gateway
+        string memory customURI = "https://gateway.pinata.cloud/ipfs/QmHash789/";
+        vm.prank(owner);
+        eventManager.setBaseTokenURI(customURI);
+        assertEq(eventManager.baseTokenURI(), customURI, "Custom gateway URI failed");
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS TESTS - getEvent()
+    // ============================================
+    
+    function test_GetEvent_ReturnsCorrectEventData() public {
+        // Create an event with specific parameters
+        string memory eventName = "Tech Conference 2026";
+        uint256 eventDate = block.timestamp + 60 days;
+        uint256 capacity = 500;
+        uint256 ticketPrice = 75e6;
+        uint256 maxTicketsPerUser = 8;
+        
+        vm.prank(host);
+        uint256 eventId = eventManager.createEvent(
+            eventName,
+            eventDate,
+            capacity,
+            ticketPrice,
+            maxTicketsPerUser
+        );
+        
+        // Get event data using view function
+        EventManager.Event memory eventData = eventManager.getEvent(eventId);
+        
+        // Verify all fields are correct
+        assertEq(eventData.eventId, eventId, "Event ID mismatch");
+        assertEq(eventData.host, host, "Host mismatch");
+        assertEq(eventData.name, eventName, "Name mismatch");
+        assertEq(eventData.eventDate, eventDate, "Date mismatch");
+        assertEq(eventData.capacity, capacity, "Capacity mismatch");
+        assertEq(eventData.ticketPrice, ticketPrice, "Price mismatch");
+        assertEq(eventData.maxTicketsPerUser, maxTicketsPerUser, "Max tickets mismatch");
+        assertTrue(eventData.ticketNFT != address(0), "TicketNFT not deployed");
+        assertTrue(eventData.isActive, "Event should be active");
+        assertEq(eventData.ticketsSold, 0, "Tickets sold should be 0");
+    }
+
+    function test_GetEvent_ReturnsDefaultValuesForNonExistentEvent() public {
+        // Query non-existent event
+        uint256 nonExistentEventId = 999;
+        EventManager.Event memory eventData = eventManager.getEvent(nonExistentEventId);
+        
+        // Verify all fields are default/zero values
+        assertEq(eventData.eventId, 0, "EventId should be 0");
+        assertEq(eventData.host, address(0), "Host should be zero address");
+        assertEq(eventData.name, "", "Name should be empty");
+        assertEq(eventData.eventDate, 0, "Date should be 0");
+        assertEq(eventData.capacity, 0, "Capacity should be 0");
+        assertEq(eventData.ticketPrice, 0, "Price should be 0");
+        assertEq(eventData.maxTicketsPerUser, 0, "Max tickets should be 0");
+        assertEq(eventData.ticketNFT, address(0), "TicketNFT should be zero address");
+        assertFalse(eventData.isActive, "Event should not be active");
+        assertEq(eventData.ticketsSold, 0, "Tickets sold should be 0");
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS TESTS - isSeatAvailable()
+    // ============================================
+    
+    function test_IsSeatAvailable_ReturnsTrueForAvailableSeat() public {
+        uint256 eventId = createTestEvent();
+        
+        // Check that seats 1-100 are available (capacity is 100)
+        assertTrue(eventManager.isSeatAvailable(eventId, 1), "Seat 1 should be available");
+        assertTrue(eventManager.isSeatAvailable(eventId, 50), "Seat 50 should be available");
+        assertTrue(eventManager.isSeatAvailable(eventId, 100), "Seat 100 should be available");
+    }
+
+    function test_IsSeatAvailable_ReturnsFalseForOccupiedSeat() public {
+        uint256 eventId = createTestEvent();
+        
+        // Mock USDC transfer
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buy seat 42
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 42;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify seat 42 is now occupied
+        assertFalse(eventManager.isSeatAvailable(eventId, 42), "Seat 42 should be occupied");
+        
+        // Verify other seats are still available
+        assertTrue(eventManager.isSeatAvailable(eventId, 41), "Seat 41 should be available");
+        assertTrue(eventManager.isSeatAvailable(eventId, 43), "Seat 43 should be available");
+    }
+
+    function test_IsSeatAvailable_ReturnsTrueForNonExistentEvent() public {
+        // Non-existent events have all seats "available" (default false = available)
+        assertTrue(eventManager.isSeatAvailable(999, 1), "Non-existent event seat should return true");
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS TESTS - getUserTicketCount()
+    // ============================================
+    
+    function test_GetUserTicketCount_ReturnsZeroForUserWithNoTickets() public {
+        uint256 eventId = createTestEvent();
+        
+        // Check ticket count for user who hasn't purchased
+        assertEq(eventManager.getUserTicketCount(eventId, buyer), 0, "Should have 0 tickets");
+    }
+
+    function test_GetUserTicketCount_ReturnsCorrectCountAfterPurchase() public {
+        uint256 eventId = createTestEvent();
+        
+        // Mock USDC
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buy 3 tickets
+        uint256[] memory seats = new uint256[](3);
+        seats[0] = 1;
+        seats[1] = 2;
+        seats[2] = 3;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify count
+        assertEq(eventManager.getUserTicketCount(eventId, buyer), 3, "Should have 3 tickets");
+    }
+
+    function test_GetUserTicketCount_AccumulatesAcrossMultiplePurchases() public {
+        uint256 eventId = createTestEvent();
+        
+        // Mock USDC
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // First purchase: 2 tickets
+        uint256[] memory seats1 = new uint256[](2);
+        seats1[0] = 1;
+        seats1[1] = 2;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats1);
+        assertEq(eventManager.getUserTicketCount(eventId, buyer), 2, "Should have 2 tickets");
+        
+        // Second purchase: 3 more tickets
+        uint256[] memory seats2 = new uint256[](3);
+        seats2[0] = 10;
+        seats2[1] = 11;
+        seats2[2] = 12;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats2);
+        assertEq(eventManager.getUserTicketCount(eventId, buyer), 5, "Should have 5 tickets total");
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS TESTS - getHostBalance()
+    // ============================================
+    
+    function test_GetHostBalance_ReturnsZeroForHostWithNoSales() public {
+        // Host with no events or sales
+        assertEq(eventManager.getHostBalance(host), 0, "Host balance should be 0");
+    }
+
+    function test_GetHostBalance_ReturnsCorrectBalanceAfterSales() public {
+        uint256 eventId = createTestEvent();
+        uint256 ticketPrice = 50e6; // From createTestEvent()
+        
+        // Mock USDC
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buy 4 tickets
+        uint256[] memory seats = new uint256[](4);
+        for (uint256 i = 0; i < 4; i++) {
+            seats[i] = i + 1;
+        }
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify host balance (4 tickets * 50 USDC)
+        uint256 expectedBalance = ticketPrice * 4;
+        assertEq(eventManager.getHostBalance(host), expectedBalance, "Host balance incorrect");
+    }
+
+    function test_GetHostBalance_ReturnsZeroAfterWithdrawal() public {
+        uint256 eventId = createTestEvent();
+        
+        // Mock USDC for purchase and withdrawal
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transfer.selector),
+            abi.encode(true)
+        );
+        
+        // Buy tickets
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 1;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify balance exists
+        assertTrue(eventManager.getHostBalance(host) > 0, "Should have balance before withdrawal");
+        
+        // Withdraw
+        vm.prank(host);
+        eventManager.withdrawHostBalance();
+        
+        // Verify balance is now 0
+        assertEq(eventManager.getHostBalance(host), 0, "Balance should be 0 after withdrawal");
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS TESTS - getAvailableSeatsCount()
+    // ============================================
+    
+    function test_GetAvailableSeatsCount_ReturnsFullCapacityForNewEvent() public {
+        uint256 eventId = createTestEvent();
+        // createTestEvent() creates event with capacity 100
+        
+        assertEq(eventManager.getAvailableSeatsCount(eventId), 100, "Should have 100 available seats");
+    }
+
+    function test_GetAvailableSeatsCount_DecreasesAfterSales() public {
+        uint256 eventId = createTestEvent();
+        
+        // Mock USDC
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buy 7 tickets
+        uint256[] memory seats = new uint256[](7);
+        for (uint256 i = 0; i < 7; i++) {
+            seats[i] = i + 1;
+        }
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify available seats decreased
+        assertEq(eventManager.getAvailableSeatsCount(eventId), 93, "Should have 93 available seats");
+    }
+
+    function test_GetAvailableSeatsCount_ReturnsZeroWhenSoldOut() public {
+        // Create small event
+        vm.prank(host);
+        uint256 eventId = eventManager.createEvent(
+            "Small Event",
+            block.timestamp + 30 days,
+            5,      // Only 5 seats
+            10e6,
+            5
+        );
+        
+        // Mock USDC
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buy all 5 seats
+        uint256[] memory seats = new uint256[](5);
+        for (uint256 i = 0; i < 5; i++) {
+            seats[i] = i + 1;
+        }
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify sold out
+        assertEq(eventManager.getAvailableSeatsCount(eventId), 0, "Should be sold out (0 available)");
     }
 
 }

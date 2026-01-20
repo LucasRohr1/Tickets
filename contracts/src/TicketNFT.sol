@@ -189,6 +189,7 @@ contract TicketNFT is ERC721, Ownable {
     function burn(uint256 tokenId) external {
         require(ownerOf(tokenId) == msg.sender, "Only ticket owner can burn");
         _burn(tokenId);
+        _totalMinted--;
         emit TicketBurned(tokenId, msg.sender);
     }
 

@@ -450,7 +450,7 @@ contract TicketNFTTest is Test {
         ticketNFT.burn(nonExistentTokenId);
     }
 
-    function test_Burn_TotalSupplyDoesNotDecrementAfterBurn() public {
+    function test_Burn_TotalSupplyDecrementsAfterBurn() public {
         // Mint 3 tickets
         _mintAsEventManager(buyer, 1);
         _mintAsEventManager(buyer2, 2);
@@ -462,10 +462,10 @@ contract TicketNFTTest is Test {
         vm.prank(buyer);
         ticketNFT.burn(1);
         
-        // Total supply stays the same (tracks minted, not circulating)
-        assertEq(ticketNFT.totalSupply(), 3, "Total supply should remain 3 (tracks minted count)");
+        // Total supply decrements (tracks circulating supply)
+        assertEq(ticketNFT.totalSupply(), 2, "Total supply should be 2 after burn");
         
-        // But balance decrements correctly
+        // Balance also decrements correctly
         assertEq(ticketNFT.balanceOf(buyer), 0, "Buyer balance should be 0 after burn");
         assertEq(ticketNFT.balanceOf(buyer2), 1, "Buyer2 should still have 1 ticket");
     }
@@ -482,7 +482,7 @@ contract TicketNFTTest is Test {
         assertEq(ticketNFT.totalSupply(), 0, "Total supply should start at 0");
     }
 
-    function test_TotalSupply_TracksMintsAndIgnoresBurns() public {
+    function test_TotalSupply_TracksMintsAndBurns() public {
         // Initial supply is 0
         assertEq(ticketNFT.totalSupply(), 0, "Initial supply should be 0");
         
@@ -496,16 +496,17 @@ contract TicketNFTTest is Test {
         _mintAsEventManager(attacker, 5);
         assertEq(ticketNFT.totalSupply(), 5, "Supply should be 5 after 5 mints");
         
-        // Burn 2 tickets - supply should NOT decrease (tracks minted, not circulating)
+        // Burn 2 tickets - supply DECREASES (tracks circulating supply)
         vm.prank(buyer);
         ticketNFT.burn(1);
+        assertEq(ticketNFT.totalSupply(), 4, "Supply should be 4 after first burn");
+        
         vm.prank(buyer);
         ticketNFT.burn(2);
-        
-        assertEq(ticketNFT.totalSupply(), 5, "Supply should remain 5 after burns (tracks total minted)");
+        assertEq(ticketNFT.totalSupply(), 3, "Supply should be 3 after second burn");
         
         // Mint another - supply should increment
         _mintAsEventManager(buyer, 6);
-        assertEq(ticketNFT.totalSupply(), 6, "Supply should be 6 after 6th mint");
+        assertEq(ticketNFT.totalSupply(), 4, "Supply should be 4 after new mint");
     }
 }
