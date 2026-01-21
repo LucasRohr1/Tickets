@@ -7,6 +7,7 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IEventManager} from "./interfaces/IEventManager.sol";
 
 /**
  * @title Marketplace
@@ -44,6 +45,70 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     error InvalidAddress();
 
     // ============================================
+    // ENUMS & STRUCTS
+    // ============================================
+
+    /**
+     * @notice Listing status lifecycle
+     * @dev Active: Listed and available for purchase
+     *      Sold: Successfully sold to a buyer
+     *      Cancelled: Seller cancelled the listing
+     */
+    enum ListingStatus {
+        Active,
+        Sold,
+        Cancelled
+    }
+
+    /**
+     * @notice Represents a ticket listing in the secondary market
+     */
+    struct Listing {
+        uint256 listingId;      // Unique listing identifier
+        address seller;         // Address of the ticket owner listing for resale
+        uint256 eventId;        // ID of the event (from EventManager)
+        address ticketNFT;      // Address of the TicketNFT contract
+        uint256 tokenId;        // Seat number (NFT token ID)
+        uint256 price;          // Resale price in USDC (6 decimals)
+        ListingStatus status;   // Current status of the listing
+    }
+
+    // ============================================
+    // EVENTS
+    // ============================================
+
+    /// @notice Emitted when a ticket is listed for resale
+    event TicketListed(
+        uint256 indexed listingId,
+        address indexed seller,
+        uint256 indexed eventId,
+        uint256 tokenId,
+        uint256 price
+    );
+
+    /// @notice Emitted when a listed ticket is purchased
+    event TicketSold(
+        uint256 indexed listingId,
+        address indexed buyer,
+        address indexed seller,
+        uint256 price,
+        uint256 hostCut,
+        uint256 sellerCut
+    );
+
+    /// @notice Emitted when a seller cancels their listing
+    event ListingCancelled(
+        uint256 indexed listingId,
+        address indexed seller
+    );
+
+    /// @notice Emitted when EventManager address is updated
+    event EventManagerUpdated(
+        address indexed oldEventManager,
+        address indexed newEventManager
+    );
+
+    // ============================================
     // STATE VARIABLES
     // ============================================
 
@@ -51,10 +116,13 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     IERC20 public USDC;
 
     /// @notice EventManager contract to fetch event host addresses
-    address public eventManager;
+    IEventManager public eventManager;
 
     /// @notice Counter for generating unique listing IDs
     uint256 public nextListingId;
+
+    /// @notice Mapping of listing ID to Listing struct
+    mapping(uint256 => Listing) public listings;
 
     // ============================================
     // CONSTRUCTOR
@@ -94,7 +162,7 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
         // Set state variables
         USDC = IERC20(_usdc);
-        eventManager = _eventManager;
+        eventManager = IEventManager(_eventManager);
         nextListingId = 1; // Start listing IDs at 1
     }
 
