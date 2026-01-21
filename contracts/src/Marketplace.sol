@@ -6,8 +6,8 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/U
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {IEventManager} from "./interfaces/IEventManager.sol";
+import {ITicketNFT} from "./interfaces/ITicketNFT.sol";
 
 /**
  * @title Marketplace
@@ -164,6 +164,68 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         USDC = IERC20(_usdc);
         eventManager = IEventManager(_eventManager);
         nextListingId = 1; // Start listing IDs at 1
+    }
+
+    // ============================================
+    // CORE FUNCTIONS - Listing Management
+    // ============================================
+
+    /**
+     * @notice Lists a ticket for resale on the secondary market
+     * @dev Seller must own the ticket and approve marketplace before calling
+     *      Gas optimized: cached reads, single loop validation
+     * @param _eventId ID of the event (from EventManager)
+     * @param _tokenId Token ID of the ticket (seat number)
+     * @param _price Resale price in USDC (6 decimals)
+     * @return listingId The unique identifier for the created listing
+     */
+    function listTicket(
+        uint256 _eventId,
+        uint256 _tokenId,
+        uint256 _price
+    ) external returns (uint256) {
+        // Validate price
+        if (_price == 0) revert InvalidPrice();
+        
+        // Get TicketNFT contract address from EventManager
+        address ticketNFTAddress = eventManager.getEventTicketNFT(_eventId);
+        if (ticketNFTAddress == address(0)) revert ListingDoesNotExist();
+        
+        // Cache NFT contract interface
+        ITicketNFT ticketNFT = ITicketNFT(ticketNFTAddress);
+        
+        // Validate caller owns the ticket
+        if (ticketNFT.ownerOf(_tokenId) != msg.sender) revert NotTicketOwner();
+        
+        // Validate ticket is approved for marketplace
+        if (ticketNFT.getApproved(_tokenId) != address(this) && 
+            !ticketNFT.isApprovedForAll(msg.sender, address(this))) {
+            revert TicketNotApproved();
+        }
+        
+        // Generate unique listing ID
+        uint256 listingId = nextListingId;
+        
+        // Create listing struct
+        listings[listingId] = Listing({
+            listingId: listingId,
+            seller: msg.sender,
+            eventId: _eventId,
+            ticketNFT: ticketNFTAddress,
+            tokenId: _tokenId,
+            price: _price,
+            status: ListingStatus.Active
+        });
+        
+        // Increment counter (unchecked: overflow impossible in practice)
+        unchecked {
+            ++nextListingId;
+        }
+        
+        // Emit listing event
+        emit TicketListed(listingId, msg.sender, _eventId, _tokenId, _price);
+        
+        return listingId;
     }
 
     // ============================================
