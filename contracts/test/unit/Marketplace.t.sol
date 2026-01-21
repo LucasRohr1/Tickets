@@ -57,6 +57,37 @@ contract MockEventManager {
     }
 }
 
+contract MockTicketNFT {
+    mapping(uint256 => address) public owners;
+    mapping(uint256 => address) public approvals;
+    
+    function mint(address to, uint256 tokenId) external {
+        owners[tokenId] = to;
+    }
+    
+    function ownerOf(uint256 tokenId) external view returns (address) {
+        return owners[tokenId];
+    }
+    
+    function approve(address to, uint256 tokenId) external {
+        approvals[tokenId] = to;
+    }
+    
+    function getApproved(uint256 tokenId) external view returns (address) {
+        return approvals[tokenId];
+    }
+    
+    function isApprovedForAll(address, address) external pure returns (bool) {
+        return false;
+    }
+    
+    function transferFrom(address from, address to, uint256 tokenId) external {
+        require(owners[tokenId] == from, "Not owner");
+        owners[tokenId] = to;
+        approvals[tokenId] = address(0);
+    }
+}
+
 // ============================================
 // TEST CONTRACT
 // ============================================
@@ -68,14 +99,23 @@ contract MarketplaceTest is Test {
     
     MockERC20 public usdc;
     MockEventManager public eventManager;
+    MockTicketNFT public ticketNFT;
     
-    address public owner = address(1);
-    address public user1 = address(2);
+    // Use makeAddr for better tracing and debugging
+    address public owner = makeAddr("owner");
+    address public seller = makeAddr("seller");
+    address public buyer = makeAddr("buyer");
+    address public eventHost = makeAddr("eventHost");
+    
+    uint256 public constant EVENT_ID = 1;
+    uint256 public constant TOKEN_ID = 1;
+    uint256 public constant TICKET_PRICE = 100e6; // 100 USDC (6 decimals)
     
     function setUp() public {
         // Deploy mock contracts
         usdc = new MockERC20();
         eventManager = new MockEventManager();
+        ticketNFT = new MockTicketNFT();
         
         // Deploy implementation
         implementation = new Marketplace();
@@ -93,6 +133,33 @@ contract MarketplaceTest is Test {
         
         // Wrap proxy with Marketplace interface
         marketplace = Marketplace(address(proxy));
+        
+        // Configure event manager
+        eventManager.setEventHost(EVENT_ID, eventHost);
+        eventManager.setEventTicketNFT(EVENT_ID, address(ticketNFT));
+    }
+    
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    /**
+     * @notice Helper to create a valid listing
+     * @return listingId The ID of the created listing
+     */
+    function _createListing() internal returns (uint256) {
+        // Mint NFT to seller
+        ticketNFT.mint(seller, TOKEN_ID);
+        
+        // Seller approves marketplace
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), TOKEN_ID);
+        
+        // Seller lists ticket
+        vm.prank(seller);
+        uint256 listingId = marketplace.listTicket(EVENT_ID, TOKEN_ID, TICKET_PRICE);
+        
+        return listingId;
     }
     
     // ============================================
@@ -205,5 +272,333 @@ contract MarketplaceTest is Test {
         
         vm.expectRevert("Invalid EventManager address");
         new ERC1967Proxy(address(newImpl), initData);
+    }
+    
+    // ============================================
+    // BUY TICKET TESTS - Happy Path
+    // ============================================
+    
+    /**
+     * @notice Test successful ticket purchase
+     * @dev Critical test: validates entire buy flow including payments and NFT transfer
+     */
+    function test_BuyTicket_SuccessfulPurchase() public {
+        uint256 listingId = _createListing();
+        
+        // Give buyer USDC and approve marketplace
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.prank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        // Calculate expected splits (10% host, 90% seller)
+        uint256 expectedHostCut = (TICKET_PRICE * 1000) / 10000; // 10 USDC
+        uint256 expectedSellerCut = TICKET_PRICE - expectedHostCut; // 90 USDC
+        
+        // Buy ticket
+        vm.prank(buyer);
+        marketplace.buyTicket(listingId);
+        
+        // Verify USDC transfers
+        assertEq(usdc.balanceOf(eventHost), expectedHostCut, "Host should receive 10%");
+        assertEq(usdc.balanceOf(seller), expectedSellerCut, "Seller should receive 90%");
+        assertEq(usdc.balanceOf(buyer), 0, "Buyer should have spent all USDC");
+        
+        // Verify NFT transfer
+        assertEq(ticketNFT.ownerOf(TOKEN_ID), buyer, "Buyer should own the NFT");
+    }
+    
+    /**
+     * @notice Test that listing status changes to Sold after purchase
+     */
+    function test_BuyTicket_ListingStatusChangeToSold() public {
+        uint256 listingId = _createListing();
+        
+        // Setup buyer
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.prank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        // Buy ticket
+        vm.prank(buyer);
+        marketplace.buyTicket(listingId);
+        
+        // Verify listing status changed to Sold
+        (,,,,,, Marketplace.ListingStatus status) = marketplace.listings(listingId);
+        assertEq(uint(status), uint(Marketplace.ListingStatus.Sold), "Status should be Sold");
+    }
+    
+    // ============================================
+    // BUY TICKET TESTS - Error Cases
+    // ============================================
+    
+    /**
+     * @notice Test that buying non-existent listing reverts
+     * @dev Security: prevents buying from invalid listing IDs
+     */
+    function test_BuyTicket_RevertsIfListingDoesNotExist() public {
+        uint256 invalidListingId = 999;
+        
+        vm.expectRevert(Marketplace.ListingDoesNotExist.selector);
+        vm.prank(buyer);
+        marketplace.buyTicket(invalidListingId);
+    }
+    
+    /**
+     * @notice Test that buyer cannot purchase their own listing
+     * @dev Critical security test: prevents self-dealing
+     */
+    function test_BuyTicket_RevertsIfBuyerIsSeller() public {
+        uint256 listingId = _createListing();
+        
+        // Seller tries to buy their own ticket
+        usdc.mint(seller, TICKET_PRICE);
+        vm.startPrank(seller);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        vm.expectRevert(Marketplace.CannotBuyOwnListing.selector);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+    }
+    
+    /**
+     * @notice Test that buying already sold ticket reverts
+     * @dev Prevents double-spending attacks
+     */
+    function test_BuyTicket_RevertsIfListingAlreadySold() public {
+        uint256 listingId = _createListing();
+        
+        // First buyer purchases
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // Second buyer tries to purchase same listing
+        address buyer2 = address(5);
+        usdc.mint(buyer2, TICKET_PRICE);
+        vm.startPrank(buyer2);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+    }
+    
+    /**
+     * @notice Test that buying cancelled listing reverts
+     */
+    function test_BuyTicket_RevertsIfListingCancelled() public {
+        uint256 listingId = _createListing();
+        
+        // Seller cancels listing
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        
+        // Buyer tries to purchase
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+    }
+    
+    // ============================================
+    // BUY TICKET TESTS - Payment Splits
+    // ============================================
+    
+    /**
+     * @notice Test that 10% commission goes to event host
+     * @dev Critical: validates royalty distribution mechanism
+     */
+    function test_BuyTicket_HostReceives10PercentCommission() public {
+        uint256 listingId = _createListing();
+        
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // 10% of 100 USDC = 10 USDC
+        uint256 expectedCommission = (TICKET_PRICE * 1000) / 10000;
+        assertEq(usdc.balanceOf(eventHost), expectedCommission, "Host should receive exactly 10%");
+    }
+    
+    /**
+     * @notice Test that 90% goes to seller
+     * @dev Critical: validates seller payout
+     */
+    function test_BuyTicket_SellerReceives90Percent() public {
+        uint256 listingId = _createListing();
+        
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // 90% of 100 USDC = 90 USDC
+        uint256 hostCut = (TICKET_PRICE * 1000) / 10000;
+        uint256 expectedSellerAmount = TICKET_PRICE - hostCut;
+        assertEq(usdc.balanceOf(seller), expectedSellerAmount, "Seller should receive exactly 90%");
+    }
+    
+    /**
+     * @notice Test payment split with different price amounts
+     * @dev Validates commission calculation accuracy with various prices
+     */
+    function test_BuyTicket_PaymentSplitWithDifferentPrices() public {
+        // Test with 50 USDC
+        uint256 customPrice = 50e6;
+        
+        ticketNFT.mint(seller, 2);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), 2);
+        
+        vm.prank(seller);
+        uint256 listingId = marketplace.listTicket(EVENT_ID, 2, customPrice);
+        
+        usdc.mint(buyer, customPrice);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), customPrice);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        uint256 expectedHostCut = (customPrice * 1000) / 10000; // 5 USDC
+        uint256 expectedSellerCut = customPrice - expectedHostCut; // 45 USDC
+        
+        assertEq(usdc.balanceOf(eventHost), expectedHostCut);
+        assertEq(usdc.balanceOf(seller), expectedSellerCut);
+    }
+    
+    // ============================================
+    // BUY TICKET TESTS - Events
+    // ============================================
+    
+    /**
+     * @notice Test that TicketSold event is emitted correctly
+     * @dev Validates event emission with correct parameters
+     */
+    function test_BuyTicket_EmitsTicketSoldEvent() public {
+        uint256 listingId = _createListing();
+        
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        uint256 expectedHostCut = (TICKET_PRICE * 1000) / 10000;
+        uint256 expectedSellerCut = TICKET_PRICE - expectedHostCut;
+        
+        // Expect event emission
+        vm.expectEmit(true, true, true, true);
+        emit Marketplace.TicketSold(listingId, buyer, seller, TICKET_PRICE, expectedHostCut, expectedSellerCut);
+        
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+    }
+    
+    // ============================================
+    // BUY TICKET TESTS - Edge Cases
+    // ============================================
+    
+    /**
+     * @notice Test multiple consecutive purchases from different buyers
+     * @dev Validates state management across multiple transactions
+     */
+    function test_BuyTicket_MultipleConsecutivePurchases() public {
+        // Create 3 listings
+        for(uint256 i = 1; i <= 3; i++) {
+            ticketNFT.mint(seller, i);
+            vm.prank(seller);
+            ticketNFT.approve(address(marketplace), i);
+            vm.prank(seller);
+            marketplace.listTicket(EVENT_ID, i, TICKET_PRICE);
+        }
+        
+        // Three different buyers purchase
+        address buyer1 = makeAddr("buyer1");
+        address buyer2 = makeAddr("buyer2");
+        address buyer3 = makeAddr("buyer3");
+        
+        address[3] memory buyers = [buyer1, buyer2, buyer3];
+        
+        for(uint256 i = 0; i < 3; i++) {
+            usdc.mint(buyers[i], TICKET_PRICE);
+            vm.startPrank(buyers[i]);
+            usdc.approve(address(marketplace), TICKET_PRICE);
+            marketplace.buyTicket(i + 1);
+            vm.stopPrank();
+            
+            // Verify each buyer owns their respective NFT
+            assertEq(ticketNFT.ownerOf(i + 1), buyers[i], "Buyer should own NFT");
+        }
+        
+        // Verify host received commission from all 3 sales
+        uint256 expectedTotalCommission = ((TICKET_PRICE * 1000) / 10000) * 3;
+        assertEq(usdc.balanceOf(eventHost), expectedTotalCommission, "Host should have 3x commission");
+    }
+    
+    /**
+     * @notice Test that commission calculation handles edge price of 1 USDC
+     * @dev Smallest practical price (0.000001 USDC = 1 wei)
+     */
+    function test_BuyTicket_HandlesMinimumPrice() public {
+        uint256 minPrice = 1e6; // 1 USDC
+        
+        ticketNFT.mint(seller, 4);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), 4);
+        vm.prank(seller);
+        uint256 listingId = marketplace.listTicket(EVENT_ID, 4, minPrice);
+        
+        usdc.mint(buyer, minPrice);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), minPrice);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // At 1 USDC: 10% = 0.1 USDC, 90% = 0.9 USDC
+        uint256 expectedHostCut = (minPrice * 1000) / 10000; // 100000 (0.1 USDC)
+        uint256 expectedSellerCut = minPrice - expectedHostCut; // 900000 (0.9 USDC)
+        
+        assertEq(usdc.balanceOf(eventHost), expectedHostCut);
+        assertEq(usdc.balanceOf(seller), expectedSellerCut);
+    }
+    
+    /**
+     * @notice Test buyer with insufficient USDC balance
+     * @dev Should revert during safeTransferFrom
+     */
+    function test_BuyTicket_RevertsWithInsufficientBalance() public {
+        uint256 listingId = _createListing();
+        
+        // Buyer has less than needed
+        usdc.mint(buyer, TICKET_PRICE - 1);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        vm.expectRevert("Insufficient balance");
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+    }
+    
+    /**
+     * @notice Test buyer without sufficient approval
+     * @dev Should revert during safeTransferFrom
+     */
+    function test_BuyTicket_RevertsWithInsufficientApproval() public {
+        uint256 listingId = _createListing();
+        
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        // Approve less than price
+        usdc.approve(address(marketplace), TICKET_PRICE - 1);
+        
+        vm.expectRevert("Insufficient allowance");
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
     }
 }
