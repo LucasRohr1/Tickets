@@ -111,6 +111,13 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         address indexed newEventManager
     );
 
+    /// @notice Emitted when a listing price is updated
+    event ListingPriceUpdated(
+        uint256 indexed listingId,
+        uint256 oldPrice,
+        uint256 newPrice
+    );
+
     // ============================================
     // STATE VARIABLES
     // ============================================
@@ -308,6 +315,83 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         
         // Emit cancellation event
         emit ListingCancelled(_listingId, msg.sender);
+    }
+
+    /**
+     * @notice Allows seller to update the price of their active listing
+     * @dev Seller can adjust price without cancelling and re-listing
+     *      Saves gas compared to cancel + list flow
+     * @param _listingId The unique identifier of the listing to update
+     * @param _newPrice The new resale price in USDC (6 decimals)
+     */
+    function updateListingPrice(uint256 _listingId, uint256 _newPrice) external {
+        // Validate new price
+        if (_newPrice == 0) revert InvalidPrice();
+        
+        // Load listing from storage
+        Listing storage listing = listings[_listingId];
+        
+        // Validate listing exists
+        if (listing.seller == address(0)) revert ListingDoesNotExist();
+        
+        // Validate listing is active
+        if (listing.status != ListingStatus.Active) revert ListingNotActive();
+        
+        // Validate caller is the seller
+        if (msg.sender != listing.seller) revert NotListingSeller();
+        
+        // Cache old price for event
+        uint256 oldPrice = listing.price;
+        
+        // Update price
+        listing.price = _newPrice;
+        
+        // Emit price update event
+        emit ListingPriceUpdated(_listingId, oldPrice, _newPrice);
+    }
+
+    // ============================================
+    // ADMIN FUNCTIONS
+    // ============================================
+
+    /**
+     * @notice Updates the EventManager contract address
+     * @dev Only owner can call - useful if EventManager is upgraded
+     * @param _newEventManager Address of the new EventManager contract
+     */
+    function setEventManager(address _newEventManager) external onlyOwner {
+        if (_newEventManager == address(0)) revert InvalidAddress();
+        
+        address oldEventManager = address(eventManager);
+        eventManager = IEventManager(_newEventManager);
+        
+        emit EventManagerUpdated(oldEventManager, _newEventManager);
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS
+    // ============================================
+
+    /**
+     * @notice Returns the full listing details
+     * @dev Reverts if listing doesn't exist
+     * @param _listingId The listing ID to query
+     * @return Listing struct with all details
+     */
+    function getListing(uint256 _listingId) external view returns (Listing memory) {
+        Listing memory listing = listings[_listingId];
+        if (listing.seller == address(0)) revert ListingDoesNotExist();
+        return listing;
+    }
+
+    /**
+     * @notice Checks if a listing is currently active
+     * @param _listingId The listing ID to check
+     * @return True if listing exists and is active
+     */
+    function isListingActive(uint256 _listingId) external view returns (bool) {
+        Listing memory listing = listings[_listingId];
+        return listing.seller != address(0) && listing.status == ListingStatus.Active;
     }
 
     // ============================================
