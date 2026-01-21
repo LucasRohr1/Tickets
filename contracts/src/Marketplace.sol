@@ -283,6 +283,33 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit TicketSold(_listingId, msg.sender, seller, price, hostCut, sellerCut);
     }
 
+    /**
+     * @notice Allows seller to cancel their active listing
+     * @dev Only the original seller can cancel their own listing
+     *      Listing must be in Active status to be cancelled
+     *      Does not transfer NFT - seller retains ownership
+     * @param _listingId The unique identifier of the listing to cancel
+     */
+    function cancelListing(uint256 _listingId) external {
+        // Load listing from storage
+        Listing storage listing = listings[_listingId];
+        
+        // Validate listing exists
+        if (listing.seller == address(0)) revert ListingDoesNotExist();
+        
+        // Validate listing is active
+        if (listing.status != ListingStatus.Active) revert ListingNotActive();
+        
+        // Validate caller is the seller
+        if (msg.sender != listing.seller) revert NotListingSeller();
+        
+        // Update listing status to cancelled
+        listing.status = ListingStatus.Cancelled;
+        
+        // Emit cancellation event
+        emit ListingCancelled(_listingId, msg.sender);
+    }
+
     // ============================================
     // UUPS UPGRADE AUTHORIZATION
     // ============================================
