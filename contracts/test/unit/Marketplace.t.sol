@@ -955,4 +955,193 @@ contract MarketplaceTest is Test {
         assertEq(price, minPrice, "Should accept minimum price");
     }
     
+    // ============================================
+    // LIST TICKET TESTS
+    // ============================================
+    
+    /**
+     * @notice Test successful ticket listing with event emission
+     * @dev Most important: validates core listing functionality
+     */
+    function test_ListTicket_SuccessfulListingWithEvent() public {
+        // Setup
+        ticketNFT.mint(seller, TOKEN_ID);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), TOKEN_ID);
+        
+        // Expect event
+        vm.expectEmit(true, true, true, true);
+        emit Marketplace.TicketListed(1, seller, EVENT_ID, TOKEN_ID, TICKET_PRICE);
+        
+        // List ticket
+        vm.prank(seller);
+        uint256 listingId = marketplace.listTicket(EVENT_ID, TOKEN_ID, TICKET_PRICE);
+        
+        // Verify listing was created correctly
+        assertEq(listingId, 1, "First listing should have ID 1");
+        (uint256 id, address sellerAddr, uint256 eventId, address nftAddr, uint256 tokenId, uint256 price, Marketplace.ListingStatus status) 
+            = marketplace.listings(listingId);
+        assertEq(id, listingId);
+        assertEq(sellerAddr, seller);
+        assertEq(eventId, EVENT_ID);
+        assertEq(nftAddr, address(ticketNFT));
+        assertEq(tokenId, TOKEN_ID);
+        assertEq(price, TICKET_PRICE);
+        assertEq(uint(status), uint(Marketplace.ListingStatus.Active));
+    }
+    
+    /**
+     * @notice Test that nextListingId increments correctly
+     * @dev Critical for preventing listing ID collisions
+     */
+    function test_ListTicket_IncrementsNextListingId() public {
+        assertEq(marketplace.nextListingId(), 1, "Should start at 1");
+        
+        // Create first listing
+        ticketNFT.mint(seller, 1);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), 1);
+        vm.prank(seller);
+        uint256 listingId1 = marketplace.listTicket(EVENT_ID, 1, TICKET_PRICE);
+        
+        assertEq(listingId1, 1);
+        assertEq(marketplace.nextListingId(), 2, "Should increment to 2");
+        
+        // Create second listing
+        ticketNFT.mint(seller, 2);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), 2);
+        vm.prank(seller);
+        uint256 listingId2 = marketplace.listTicket(EVENT_ID, 2, TICKET_PRICE);
+        
+        assertEq(listingId2, 2);
+        assertEq(marketplace.nextListingId(), 3, "Should increment to 3");
+    }
+    
+    /**
+     * @notice Test listing reverts with zero price
+     */
+    function test_ListTicket_RevertsWithZeroPrice() public {
+        ticketNFT.mint(seller, TOKEN_ID);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), TOKEN_ID);
+        
+        vm.expectRevert(Marketplace.InvalidPrice.selector);
+        vm.prank(seller);
+        marketplace.listTicket(EVENT_ID, TOKEN_ID, 0);
+    }
+    
+    /**
+     * @notice Test listing reverts if caller doesn't own the ticket
+     * @dev Security: prevents listing tickets you don't own
+     */
+    function test_ListTicket_RevertsIfNotOwner() public {
+        ticketNFT.mint(seller, TOKEN_ID);
+        
+        address attacker = makeAddr("attacker");
+        vm.expectRevert(Marketplace.NotTicketOwner.selector);
+        vm.prank(attacker);
+        marketplace.listTicket(EVENT_ID, TOKEN_ID, TICKET_PRICE);
+    }
+    
+    /**
+     * @notice Test listing reverts if ticket not approved
+     * @dev Security: marketplace needs approval to transfer NFT
+     */
+    function test_ListTicket_RevertsIfNotApproved() public {
+        ticketNFT.mint(seller, TOKEN_ID);
+        // Don't approve marketplace
+        
+        vm.expectRevert(Marketplace.TicketNotApproved.selector);
+        vm.prank(seller);
+        marketplace.listTicket(EVENT_ID, TOKEN_ID, TICKET_PRICE);
+    }
+    
+    /**
+     * @notice Test listing reverts for non-existent event
+     */
+    function test_ListTicket_RevertsForNonExistentEvent() public {
+        uint256 invalidEventId = 999;
+        ticketNFT.mint(seller, TOKEN_ID);
+        vm.prank(seller);
+        ticketNFT.approve(address(marketplace), TOKEN_ID);
+        
+        vm.expectRevert(Marketplace.ListingDoesNotExist.selector);
+        vm.prank(seller);
+        marketplace.listTicket(invalidEventId, TOKEN_ID, TICKET_PRICE);
+    }
+    
+    // ============================================
+    // SET EVENT MANAGER TESTS
+    // ============================================
+    
+    /**
+     * @notice Test owner can update EventManager address
+     * @dev Important for contract upgradeability
+     */
+    function test_SetEventManager_OwnerCanUpdate() public {
+        address newEventManager = makeAddr("newEventManager");
+        
+        vm.expectEmit(true, true, false, true);
+        emit Marketplace.EventManagerUpdated(address(eventManager), newEventManager);
+        
+        vm.prank(owner);
+        marketplace.setEventManager(newEventManager);
+        
+        assertEq(address(marketplace.eventManager()), newEventManager);
+    }
+    
+    /**
+     * @notice Test non-owner cannot update EventManager
+     * @dev Security: only owner can change critical addresses
+     */
+    function test_SetEventManager_RevertsIfNotOwner() public {
+        address newEventManager = makeAddr("newEventManager");
+        address attacker = makeAddr("attacker");
+        
+        vm.expectRevert();
+        vm.prank(attacker);
+        marketplace.setEventManager(newEventManager);
+    }
+    
+    // ============================================
+    // GET LISTING TESTS
+    // ============================================
+    
+    /**
+     * @notice Test getListing returns correct listing data
+     */
+    function test_GetListing_ReturnsCorrectData() public {
+        uint256 listingId = _createListing();
+        
+        Marketplace.Listing memory listing = marketplace.getListing(listingId);
+        
+        assertEq(listing.listingId, listingId);
+        assertEq(listing.seller, seller);
+        assertEq(listing.eventId, EVENT_ID);
+        assertEq(listing.ticketNFT, address(ticketNFT));
+        assertEq(listing.tokenId, TOKEN_ID);
+        assertEq(listing.price, TICKET_PRICE);
+        assertEq(uint(listing.status), uint(Marketplace.ListingStatus.Active));
+    }
+    
+    // ============================================
+    // IS LISTING ACTIVE TESTS
+    // ============================================
+    
+    /**
+     * @notice Test isListingActive returns correct status
+     */
+    function test_IsListingActive_ReturnsCorrectStatus() public {
+        uint256 listingId = _createListing();
+        
+        // Should be active initially
+        assertTrue(marketplace.isListingActive(listingId), "Should be active");
+        
+        // Cancel and check again
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        assertFalse(marketplace.isListingActive(listingId), "Should not be active after cancel");
+    }
+    
 }
