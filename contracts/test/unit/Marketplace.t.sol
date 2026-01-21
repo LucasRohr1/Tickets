@@ -601,4 +601,206 @@ contract MarketplaceTest is Test {
         marketplace.buyTicket(listingId);
         vm.stopPrank();
     }
+    
+    // ============================================
+    // CANCEL LISTING TESTS - Happy Path
+    // ============================================
+    
+    /**
+     * @notice Test successful listing cancellation
+     * @dev Validates entire cancellation flow
+     */
+    function test_CancelListing_SuccessfulCancellation() public {
+        uint256 listingId = _createListing();
+        
+        // Seller cancels their listing
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        
+        // Verify listing status changed to Cancelled
+        (,,,,,, Marketplace.ListingStatus status) = marketplace.listings(listingId);
+        assertEq(uint(status), uint(Marketplace.ListingStatus.Cancelled), "Status should be Cancelled");
+    }
+    
+    /**
+     * @notice Test that seller retains NFT ownership after cancellation
+     * @dev Critical: NFT should NOT be transferred during cancellation
+     */
+    function test_CancelListing_SellerRetainsNFTOwnership() public {
+        uint256 listingId = _createListing();
+        
+        // Verify seller owns NFT before cancellation
+        assertEq(ticketNFT.ownerOf(TOKEN_ID), seller, "Seller should own NFT before cancel");
+        
+        // Cancel listing
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        
+        // Verify seller still owns NFT after cancellation
+        assertEq(ticketNFT.ownerOf(TOKEN_ID), seller, "Seller should still own NFT after cancel");
+    }
+    
+    /**
+     * @notice Test that ListingCancelled event is emitted
+     */
+    function test_CancelListing_EmitsListingCancelledEvent() public {
+        uint256 listingId = _createListing();
+        
+        // Expect event emission
+        vm.expectEmit(true, true, false, true);
+        emit Marketplace.ListingCancelled(listingId, seller);
+        
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+    }
+    
+    /**
+     * @notice Test that cancelled listing cannot be purchased
+     * @dev Security: Prevents purchase of cancelled listings
+     */
+    function test_CancelListing_CannotBuyAfterCancellation() public {
+        uint256 listingId = _createListing();
+        
+        // Seller cancels listing
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        
+        // Buyer tries to purchase
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+    }
+    
+    // ============================================
+    // CANCEL LISTING TESTS - Error Cases
+    // ============================================
+    
+    /**
+     * @notice Test that cancelling non-existent listing reverts
+     */
+    function test_CancelListing_RevertsIfListingDoesNotExist() public {
+        uint256 invalidListingId = 999;
+        
+        vm.expectRevert(Marketplace.ListingDoesNotExist.selector);
+        vm.prank(seller);
+        marketplace.cancelListing(invalidListingId);
+    }
+    
+    /**
+     * @notice Test that only seller can cancel their listing
+     * @dev Critical security test: prevents unauthorized cancellations
+     */
+    function test_CancelListing_RevertsIfCallerIsNotSeller() public {
+        uint256 listingId = _createListing();
+        
+        // Someone else tries to cancel
+        address attacker = makeAddr("attacker");
+        vm.expectRevert(Marketplace.NotListingSeller.selector);
+        vm.prank(attacker);
+        marketplace.cancelListing(listingId);
+    }
+    
+    /**
+     * @notice Test that already sold listing cannot be cancelled
+     */
+    function test_CancelListing_RevertsIfListingAlreadySold() public {
+        uint256 listingId = _createListing();
+        
+        // Buyer purchases the ticket
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // Seller tries to cancel (should fail)
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+    }
+    
+    /**
+     * @notice Test that already cancelled listing cannot be cancelled again
+     * @dev Prevents double cancellation
+     */
+    function test_CancelListing_RevertsIfAlreadyCancelled() public {
+        uint256 listingId = _createListing();
+        
+        // First cancellation succeeds
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        
+        // Second cancellation fails
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+    }
+    
+    /**
+     * @notice Test multiple sellers can cancel their respective listings
+     * @dev Validates isolation between different listings
+     */
+    function test_CancelListing_MultipleSellersCanCancelIndependently() public {
+        // Create listings from two different sellers
+        address seller2 = makeAddr("seller2");
+        
+        // Seller 1 creates listing
+        uint256 listingId1 = _createListing();
+        
+        // Seller 2 creates listing
+        ticketNFT.mint(seller2, 2);
+        vm.prank(seller2);
+        ticketNFT.approve(address(marketplace), 2);
+        vm.prank(seller2);
+        uint256 listingId2 = marketplace.listTicket(EVENT_ID, 2, TICKET_PRICE);
+        
+        // Seller 1 cancels their listing
+        vm.prank(seller);
+        marketplace.cancelListing(listingId1);
+        
+        // Verify listing 1 is cancelled
+        (,,,,,, Marketplace.ListingStatus status1) = marketplace.listings(listingId1);
+        assertEq(uint(status1), uint(Marketplace.ListingStatus.Cancelled));
+        
+        // Verify listing 2 is still active
+        (,,,,,, Marketplace.ListingStatus status2) = marketplace.listings(listingId2);
+        assertEq(uint(status2), uint(Marketplace.ListingStatus.Active));
+        
+        // Seller 2 can still cancel their listing
+        vm.prank(seller2);
+        marketplace.cancelListing(listingId2);
+        
+        // Verify listing 2 is now cancelled
+        (,,,,,, Marketplace.ListingStatus status2After) = marketplace.listings(listingId2);
+        assertEq(uint(status2After), uint(Marketplace.ListingStatus.Cancelled));
+    }
+    
+    /**
+     * @notice Test that seller can re-list NFT after cancellation
+     * @dev Validates that cancellation doesn't lock the NFT
+     */
+    function test_CancelListing_SellerCanRelistAfterCancellation() public {
+        uint256 listingId1 = _createListing();
+        
+        // Cancel first listing
+        vm.prank(seller);
+        marketplace.cancelListing(listingId1);
+        
+        // Seller still owns NFT and can re-list
+        vm.startPrank(seller);
+        ticketNFT.approve(address(marketplace), TOKEN_ID); // Re-approve
+        uint256 listingId2 = marketplace.listTicket(EVENT_ID, TOKEN_ID, TICKET_PRICE * 2);
+        vm.stopPrank();
+        
+        // Verify new listing is active
+        (,,,,,, Marketplace.ListingStatus status) = marketplace.listings(listingId2);
+        assertEq(uint(status), uint(Marketplace.ListingStatus.Active), "New listing should be active");
+        
+        // Verify it's a different listing ID
+        assertNotEq(listingId1, listingId2, "Should be different listing IDs");
+    }
 }
