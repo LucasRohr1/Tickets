@@ -803,4 +803,156 @@ contract MarketplaceTest is Test {
         // Verify it's a different listing ID
         assertNotEq(listingId1, listingId2, "Should be different listing IDs");
     }
+    
+    // ============================================
+    // UPDATE LISTING PRICE TESTS - Happy Path
+    // ============================================
+    
+    /**
+     * @notice Test successful price update
+     * @dev Validates entire price update flow
+     */
+    function test_UpdateListingPrice_SuccessfulUpdate() public {
+        uint256 listingId = _createListing();
+        uint256 newPrice = 200e6; // 200 USDC
+        
+        // Update price
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, newPrice);
+        
+        // Verify price was updated
+        (,,,,, uint256 actualPrice,) = marketplace.listings(listingId);
+        assertEq(actualPrice, newPrice, "Price should be updated");
+    }
+    
+    /**
+     * @notice Test that ListingPriceUpdated event is emitted correctly
+     */
+    function test_UpdateListingPrice_EmitsListingPriceUpdatedEvent() public {
+        uint256 listingId = _createListing();
+        uint256 newPrice = 200e6;
+        
+        // Expect event emission
+        vm.expectEmit(true, false, false, true);
+        emit Marketplace.ListingPriceUpdated(listingId, TICKET_PRICE, newPrice);
+        
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, newPrice);
+    }
+    
+    /**
+     * @notice Test price can be updated multiple times
+     * @dev Seller should be able to adjust price as many times as needed
+     */
+    function test_UpdateListingPrice_CanUpdateMultipleTimes() public {
+        uint256 listingId = _createListing();
+        
+        // First update
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, 150e6);
+        (,,,,, uint256 price1,) = marketplace.listings(listingId);
+        assertEq(price1, 150e6);
+        
+        // Second update
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, 200e6);
+        (,,,,, uint256 price2,) = marketplace.listings(listingId);
+        assertEq(price2, 200e6);
+        
+        // Third update
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, 50e6);
+        (,,,,, uint256 price3,) = marketplace.listings(listingId);
+        assertEq(price3, 50e6);
+    }
+    
+    // ============================================
+    // UPDATE LISTING PRICE TESTS - Error Cases
+    // ============================================
+    
+    /**
+     * @notice Test that updating to zero price reverts
+     * @dev Zero price is invalid
+     */
+    function test_UpdateListingPrice_RevertsWithZeroPrice() public {
+        uint256 listingId = _createListing();
+        
+        vm.expectRevert(Marketplace.InvalidPrice.selector);
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, 0);
+    }
+    
+    /**
+     * @notice Test that updating non-existent listing reverts
+     */
+    function test_UpdateListingPrice_RevertsIfListingDoesNotExist() public {
+        uint256 invalidListingId = 999;
+        
+        vm.expectRevert(Marketplace.ListingDoesNotExist.selector);
+        vm.prank(seller);
+        marketplace.updateListingPrice(invalidListingId, 200e6);
+    }
+    
+    /**
+     * @notice Test that only seller can update price
+     * @dev Critical security test: prevents unauthorized price manipulation
+     */
+    function test_UpdateListingPrice_RevertsIfCallerIsNotSeller() public {
+        uint256 listingId = _createListing();
+        
+        address attacker = makeAddr("attacker");
+        vm.expectRevert(Marketplace.NotListingSeller.selector);
+        vm.prank(attacker);
+        marketplace.updateListingPrice(listingId, 200e6);
+    }
+    
+    /**
+     * @notice Test that sold listing cannot have price updated
+     */
+    function test_UpdateListingPrice_RevertsIfListingAlreadySold() public {
+        uint256 listingId = _createListing();
+        
+        // Buyer purchases
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // Seller tries to update price
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, 200e6);
+    }
+    
+    /**
+     * @notice Test that cancelled listing cannot have price updated
+     */
+    function test_UpdateListingPrice_RevertsIfListingCancelled() public {
+        uint256 listingId = _createListing();
+        
+        // Seller cancels
+        vm.prank(seller);
+        marketplace.cancelListing(listingId);
+        
+        // Seller tries to update price
+        vm.expectRevert(Marketplace.ListingNotActive.selector);
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, 200e6);
+    }
+    
+    /**
+     * @notice Test updating to minimum valid price (1 wei in USDC terms)
+     */
+    function test_UpdateListingPrice_AllowsMinimumPrice() public {
+        uint256 listingId = _createListing();
+        uint256 minPrice = 1; // Smallest non-zero value
+        
+        vm.prank(seller);
+        marketplace.updateListingPrice(listingId, minPrice);
+        
+        (,,,,, uint256 price,) = marketplace.listings(listingId);
+        assertEq(price, minPrice, "Should accept minimum price");
+    }
+    
 }
