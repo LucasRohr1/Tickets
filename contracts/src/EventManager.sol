@@ -482,4 +482,26 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         return eventData.capacity - eventData.ticketsSold;
     }
 
+    /**
+     * @notice Returns the host address of a specific event
+     * @dev Used by Marketplace to send 10% commission to original event host
+     *      Gas efficient: single storage read
+     * @param _eventId The event ID to query
+     * @return Host address (address(0) if event doesn't exist)
+     */
+    function getEventHost(uint256 _eventId) external view returns (address) {
+        return events[_eventId].host;
+    }
+
+    /**
+     * @notice Returns the TicketNFT contract address for a specific event
+     * @dev Used by Marketplace for validation and NFT transfers
+     *      Gas efficient: single storage read
+     * @param _eventId The event ID to query
+     * @return TicketNFT contract address (address(0) if event doesn't exist)
+     */
+    function getEventTicketNFT(uint256 _eventId) external view returns (address) {
+        return events[_eventId].ticketNFT;
+    }
+
 }
