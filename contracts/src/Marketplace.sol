@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
+import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+
+/**
+ * @title Marketplace
+ * @notice Secondary market for ticket resales with automated royalty distribution
+ * @dev Enables users to list and buy tickets with 10% commission to original event host
+ *      Uses UUPS upgradeable pattern - only owner can upgrade
+ *      Reentrancy protection via CEI (Checks-Effects-Interactions) pattern
+ */
+contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
+    using SafeERC20 for IERC20;
+
+    // ============================================
+    // CUSTOM ERRORS
+    // ============================================
+
+    /// @notice Thrown when trying to operate on a non-existent listing
+    error ListingDoesNotExist();
+    
+    /// @notice Thrown when trying to buy an inactive listing (sold/cancelled)
+    error ListingNotActive();
+    
+    /// @notice Thrown when listing price is zero
+    error InvalidPrice();
+    
+    /// @notice Thrown when caller is not the owner of the ticket
+    error NotTicketOwner();
+    
+    /// @notice Thrown when caller is not the listing creator
+    error NotListingSeller();
+    
+    /// @notice Thrown when ticket is not approved for marketplace
+    error TicketNotApproved();
+    
+    /// @notice Thrown when providing an invalid address (address(0))
+    error InvalidAddress();
+
+    // ============================================
+    // STATE VARIABLES
+    // ============================================
+
+    /// @notice USDC token contract for payments
+    IERC20 public USDC;
+
+    /// @notice EventManager contract to fetch event host addresses
+    address public eventManager;
+
+    /// @notice Counter for generating unique listing IDs
+    uint256 public nextListingId;
+
+    // ============================================
+    // CONSTRUCTOR
+    // ============================================
+
+    /**
+     * @notice Constructor to disable initializers in implementation contract
+     * @dev Prevents initialization of the implementation contract itself
+     *      This is a critical security measure for UUPS upgradeable contracts
+     *      Only the proxy can call initialize(), not the implementation
+     * @custom:oz-upgrades-unsafe-allow constructor
+     */
+    constructor() {
+        _disableInitializers();
+    }
+
+    // ============================================
+    // INITIALIZATION
+    // ============================================
+
+    /**
+     * @notice Initializes the Marketplace contract (UUPS pattern)
+     * @dev Replaces constructor for upgradeable contracts
+     * @param _usdc Address of USDC token contract
+     * @param _eventManager Address of EventManager contract
+     */
+    function initialize(
+        address _usdc,
+        address _eventManager
+    ) external initializer {
+        // Input validation
+        require(_usdc != address(0), "Invalid USDC address");
+        require(_eventManager != address(0), "Invalid EventManager address");
+
+        // Initialize inherited contracts
+        __Ownable_init(msg.sender);
+
+        // Set state variables
+        USDC = IERC20(_usdc);
+        eventManager = _eventManager;
+        nextListingId = 1; // Start listing IDs at 1
+    }
+
+    // ============================================
+    // UUPS UPGRADE AUTHORIZATION
+    // ============================================
+
+    /**
+     * @notice Authorizes contract upgrades
+     * @dev Only owner can upgrade - required by UUPS pattern
+     * @param newImplementation Address of new implementation contract
+     */
+    function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
+}
