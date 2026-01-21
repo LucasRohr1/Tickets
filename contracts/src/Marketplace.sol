@@ -43,6 +43,9 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     
     /// @notice Thrown when providing an invalid address (address(0))
     error InvalidAddress();
+    
+    /// @notice Thrown when buyer tries to purchase their own listing
+    error CannotBuyOwnListing();
 
     // ============================================
     // ENUMS & STRUCTS
@@ -226,6 +229,58 @@ contract Marketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit TicketListed(listingId, msg.sender, _eventId, _tokenId, _price);
         
         return listingId;
+    }
+
+    /**
+     * @notice Purchases a listed ticket from the secondary market
+     * @dev Distributes payment: 10% to event host, 90% to seller
+     *      Follows CEI pattern (Checks-Effects-Interactions) for reentrancy protection
+     *      Uses basis points (1000/10000 = 10%) to avoid floating point arithmetic
+     * @param _listingId The unique identifier of the listing to purchase
+     */
+    function buyTicket(uint256 _listingId) external {
+        // CHECKS: Load listing (fails if doesn't exist with default empty struct)
+        Listing storage listing = listings[_listingId];
+        
+        // Validate listing exists (check non-zero seller address)
+        if (listing.seller == address(0)) revert ListingDoesNotExist();
+        
+        // Validate listing is active
+        if (listing.status != ListingStatus.Active) revert ListingNotActive();
+        
+        // Validate buyer is not the seller
+        if (msg.sender == listing.seller) revert CannotBuyOwnListing();
+        
+        // EFFECTS: Update listing status before external calls (reentrancy protection)
+        listing.status = ListingStatus.Sold;
+        
+        // Cache values for gas optimization and event emission
+        uint256 price = listing.price;
+        address seller = listing.seller;
+        uint256 eventId = listing.eventId;
+        uint256 tokenId = listing.tokenId;
+        
+        // Calculate commission splits using basis points (avoids decimals)
+        // 10% to host = 1000 basis points out of 10000
+        uint256 hostCut = (price * 1000) / 10000;
+        uint256 sellerCut = price - hostCut; // Safer than calculating percentage
+        
+        // Get event host for commission payment
+        address eventHost = eventManager.getEventHost(eventId);
+        if (eventHost == address(0)) revert InvalidAddress();
+        
+        // INTERACTIONS: External calls after state changes (CEI pattern)
+        // Transfer USDC: 10% commission to event host
+        USDC.safeTransferFrom(msg.sender, eventHost, hostCut);
+        
+        // Transfer USDC: 90% to seller
+        USDC.safeTransferFrom(msg.sender, seller, sellerCut);
+        
+        // Transfer NFT from seller to buyer
+        ITicketNFT(listing.ticketNFT).transferFrom(seller, msg.sender, tokenId);
+        
+        // Emit sale event
+        emit TicketSold(_listingId, msg.sender, seller, price, hostCut, sellerCut);
     }
 
     // ============================================
