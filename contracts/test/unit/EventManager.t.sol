@@ -1228,4 +1228,110 @@ contract EventManagerTest is Test {
         assertEq(eventManager.getAvailableSeatsCount(eventId), 0, "Should be sold out (0 available)");
     }
 
+    // ============================================
+    // VIEW FUNCTIONS TESTS - getEventHost()
+    // ============================================
+    
+    function test_GetEventHost_ReturnsCorrectHostAddress() public {
+        // Create event
+        uint256 eventId = createTestEvent();
+        
+        // Verify getEventHost returns correct host
+        address returnedHost = eventManager.getEventHost(eventId);
+        assertEq(returnedHost, host, "Should return correct host address");
+    }
+
+    function test_GetEventHost_ReturnsZeroAddressForNonExistentEvent() public {
+        // Query non-existent event
+        uint256 nonExistentEventId = 999;
+        address returnedHost = eventManager.getEventHost(nonExistentEventId);
+        
+        // Should return address(0) for non-existent events
+        assertEq(returnedHost, address(0), "Should return zero address for non-existent event");
+    }
+
+    function test_GetEventHost_WorksForMultipleEvents() public {
+        // Create events from different hosts
+        address host1 = makeAddr("host1");
+        address host2 = makeAddr("host2");
+        address host3 = makeAddr("host3");
+        
+        vm.prank(host1);
+        uint256 eventId1 = eventManager.createEvent("Event 1", block.timestamp + 30 days, 100, 50e6, 10);
+        
+        vm.prank(host2);
+        uint256 eventId2 = eventManager.createEvent("Event 2", block.timestamp + 30 days, 200, 75e6, 5);
+        
+        vm.prank(host3);
+        uint256 eventId3 = eventManager.createEvent("Event 3", block.timestamp + 30 days, 50, 100e6, 3);
+        
+        // Verify each event returns correct host
+        assertEq(eventManager.getEventHost(eventId1), host1, "Event 1 host incorrect");
+        assertEq(eventManager.getEventHost(eventId2), host2, "Event 2 host incorrect");
+        assertEq(eventManager.getEventHost(eventId3), host3, "Event 3 host incorrect");
+    }
+
+    // ============================================
+    // VIEW FUNCTIONS TESTS - getEventTicketNFT()
+    // ============================================
+    
+    function test_GetEventTicketNFT_ReturnsCorrectNFTAddress() public {
+        // Create event
+        uint256 eventId = createTestEvent();
+        
+        // Get NFT address via getEvent (reference)
+        EventManager.Event memory eventData = eventManager.getEvent(eventId);
+        address expectedNFT = eventData.ticketNFT;
+        
+        // Verify getEventTicketNFT returns same address
+        address returnedNFT = eventManager.getEventTicketNFT(eventId);
+        assertEq(returnedNFT, expectedNFT, "Should return correct TicketNFT address");
+        assertTrue(returnedNFT != address(0), "TicketNFT address should not be zero");
+    }
+
+    function test_GetEventTicketNFT_ReturnsZeroAddressForNonExistentEvent() public {
+        // Query non-existent event
+        uint256 nonExistentEventId = 999;
+        address returnedNFT = eventManager.getEventTicketNFT(nonExistentEventId);
+        
+        // Should return address(0) for non-existent events
+        assertEq(returnedNFT, address(0), "Should return zero address for non-existent event");
+    }
+
+    function test_GetEventTicketNFT_EachEventHasUniqueNFTContract() public {
+        // Create multiple events
+        vm.startPrank(host);
+        uint256 eventId1 = eventManager.createEvent("Event 1", block.timestamp + 30 days, 100, 50e6, 10);
+        uint256 eventId2 = eventManager.createEvent("Event 2", block.timestamp + 30 days, 200, 75e6, 5);
+        uint256 eventId3 = eventManager.createEvent("Event 3", block.timestamp + 30 days, 50, 100e6, 3);
+        vm.stopPrank();
+        
+        // Get NFT addresses
+        address nft1 = eventManager.getEventTicketNFT(eventId1);
+        address nft2 = eventManager.getEventTicketNFT(eventId2);
+        address nft3 = eventManager.getEventTicketNFT(eventId3);
+        
+        // Verify each event has unique NFT contract
+        assertTrue(nft1 != nft2, "Event 1 and 2 should have different NFTs");
+        assertTrue(nft1 != nft3, "Event 1 and 3 should have different NFTs");
+        assertTrue(nft2 != nft3, "Event 2 and 3 should have different NFTs");
+        
+        // Verify all are valid addresses
+        assertTrue(nft1 != address(0), "NFT 1 should be valid");
+        assertTrue(nft2 != address(0), "NFT 2 should be valid");
+        assertTrue(nft3 != address(0), "NFT 3 should be valid");
+    }
+
+    function test_GetEventTicketNFT_ConsistentWithGetEvent() public {
+        // Create event
+        uint256 eventId = createTestEvent();
+        
+        // Get NFT via both methods
+        address nftViaGetEvent = eventManager.getEvent(eventId).ticketNFT;
+        address nftViaGetter = eventManager.getEventTicketNFT(eventId);
+        
+        // Both methods should return same address
+        assertEq(nftViaGetter, nftViaGetEvent, "Both methods should return identical NFT address");
+    }
+
 }
