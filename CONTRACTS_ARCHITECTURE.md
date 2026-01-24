@@ -132,29 +132,6 @@ interface ITicketNFT {
 }
 ```
 
----
-
-### **5. libraries/Events.sol** (Event definitions)
-
-**Purpose**: Centralized location for all event emissions. This is a Solidity library that defines events used across contracts.
-
-**Why Separate File**:
-- **Organization**: Cleaner code, easy to find all events
-- **Indexing**: Rindexer will reference these events for Postgres indexing
-- **Consistency**: Ensures same event structure across contracts
-
-**Contains**:
-```solidity
-library TicketingEvents {
-    event EventCreated(uint256 indexed eventId, address indexed host, ...);
-    event TicketPurchased(uint256 indexed eventId, address indexed buyer, ...);
-    event TicketListed(uint256 indexed tokenId, address indexed seller, ...);
-    event TicketSold(uint256 indexed listingId, address indexed buyer, ...);
-}
-```
-
----
-
 ### **6. proxies/EventManagerProxy.sol & MarketplaceProxy.sol**
 
 **Purpose**: UUPS proxy contracts that delegate calls to implementation contracts.
