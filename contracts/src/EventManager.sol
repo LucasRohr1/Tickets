@@ -97,6 +97,16 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     /// @notice Tracks withdrawable USDC balance per host
     mapping(address => uint256) public hostBalance;
 
+    /// @notice Address that receives protocol fees (1% of primary sales)
+    address public protocolFeeRecipient;
+
+    /// @notice Accumulated protocol fees in USDC awaiting withdrawal
+    uint256 public protocolBalance;
+
+    /// @notice Protocol fee in basis points (100 = 1%, 10000 = 100%)
+    /// @dev Immutable constant for gas optimization and transparency
+    uint256 public constant PROTOCOL_FEE_BPS = 100; // 1%
+
     // ============================================
     // EVENTS
     // ============================================
@@ -137,6 +147,24 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         string newBaseURI
     );
 
+    /// @notice Emitted when protocol fees are collected from a ticket purchase
+    event ProtocolFeesCollected(
+        uint256 indexed eventId,
+        uint256 feeAmount
+    );
+
+    /// @notice Emitted when protocol withdraws accumulated fees
+    event ProtocolFeesWithdrawn(
+        address indexed recipient,
+        uint256 amount
+    );
+
+    /// @notice Emitted when protocol fee recipient address is updated
+    event ProtocolFeeRecipientUpdated(
+        address indexed oldRecipient,
+        address indexed newRecipient
+    );
+
     // ============================================
     // CONSTRUCTOR
     // ============================================
@@ -162,15 +190,18 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
      * @param _usdc Address of USDC token contract
      * @param _marketplace Address of Marketplace contract
      * @param _baseTokenURI Base URI for IPFS metadata
+     * @param _protocolFeeRecipient Address that receives protocol fees (1% of primary sales)
      */
     function initialize(
         address _usdc,
         address _marketplace,
-        string memory _baseTokenURI
+        string memory _baseTokenURI,
+        address _protocolFeeRecipient
     ) external initializer {
         // Input validation
         require(_usdc != address(0), "Invalid USDC address");
         require(_marketplace != address(0), "Invalid Marketplace address");
+        require(_protocolFeeRecipient != address(0), "Invalid protocol fee recipient");
         require(bytes(_baseTokenURI).length > 0, "Base URI cannot be empty");
 
         // Initialize inherited contracts
@@ -180,6 +211,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         USDC = IERC20(_usdc);
         marketplace = _marketplace;
         baseTokenURI = _baseTokenURI;
+        protocolFeeRecipient = _protocolFeeRecipient;
         nextEventId = 1; // Start event IDs at 1
     }
 
@@ -275,7 +307,6 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
      * @notice Purchase tickets for an event
      * @dev Transfers USDC from buyer and mints TicketNFT(s)
      *      Protected against reentrancy via CEI pattern: state changes before external calls
-     *      Optimized for gas efficiency: single loop, cached storage, custom errors
      * @param _eventId ID of the event to buy tickets for
      * @param _seatNumbers Array of seat numbers to purchase (e.g., [1, 5, 42])
      */
@@ -339,15 +370,26 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         eventData.ticketsSold += length;
         userTicketCount[_eventId][msg.sender] += length;
         
-        // Calculate total price and credit host
+        // Calculate total price
         uint256 totalPrice = ticketPrice * length;
-        hostBalance[host] += totalPrice;
         
-        // Transfer USDC from buyer to contract (CEI: Interactions last)
+        // Calculate protocol fee (1%) and host payment (99%)
+        // Using basis points: 1% = 100/10000
+        uint256 protocolFee = (totalPrice * PROTOCOL_FEE_BPS) / 10000;
+        uint256 hostPayment = totalPrice - protocolFee;
+        
+        // Credit balances (Effects before Interactions - CEI pattern)
+        protocolBalance += protocolFee;
+        hostBalance[host] += hostPayment;
+        
+        // Transfer USDC from buyer to contract (Interactions last)
         USDC.safeTransferFrom(msg.sender, address(this), totalPrice);
         
         // Emit purchase event
         emit TicketsPurchased(_eventId, msg.sender, _seatNumbers, totalPrice);
+        
+        // Emit protocol fee collection event
+        emit ProtocolFeesCollected(_eventId, protocolFee);
     }
 
     // ============================================
@@ -375,6 +417,25 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         
         // Emit withdrawal event
         emit HostWithdrawal(msg.sender, amount);
+    }
+
+    /**
+     * @notice Allows protocol owner to withdraw accumulated fees
+     * @dev Only owner can call. Uses pull pattern with CEI for security
+     *      Follows same security pattern as withdrawHostBalance
+     */
+    function withdrawProtocolFees() external onlyOwner {
+        uint256 amount = protocolBalance;
+        
+        if (amount == 0) revert NoBalanceToWithdraw();
+        
+        // Reset balance BEFORE transfer (reentrancy protection)
+        protocolBalance = 0;
+        
+        // Transfer to protocol fee recipient
+        USDC.safeTransfer(protocolFeeRecipient, amount);
+        
+        emit ProtocolFeesWithdrawn(protocolFeeRecipient, amount);
     }
 
     // ============================================
@@ -411,6 +472,20 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         
         // Emit update event
         emit BaseTokenURIUpdated(_newBaseURI);
+    }
+
+    /**
+     * @notice Updates the protocol fee recipient address
+     * @dev Only owner can call. Useful if protocol changes treasury address
+     * @param _newRecipient New protocol fee recipient address
+     */
+    function setProtocolFeeRecipient(address _newRecipient) external onlyOwner {
+        if (_newRecipient == address(0)) revert InvalidAddress();
+        
+        address oldRecipient = protocolFeeRecipient;
+        protocolFeeRecipient = _newRecipient;
+        
+        emit ProtocolFeeRecipientUpdated(oldRecipient, _newRecipient);
     }
 
     // ============================================
@@ -502,6 +577,15 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
      */
     function getEventTicketNFT(uint256 _eventId) external view returns (address) {
         return events[_eventId].ticketNFT;
+    }
+
+    /**
+     * @notice Returns the accumulated protocol fees available for withdrawal
+     * @dev Helper function for frontend and monitoring
+     * @return USDC balance available for protocol withdrawal (6 decimals)
+     */
+    function getProtocolBalance() external view returns (uint256) {
+        return protocolBalance;
     }
 
 }
