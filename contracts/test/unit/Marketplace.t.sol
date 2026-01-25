@@ -1143,5 +1143,34 @@ contract MarketplaceTest is Test {
         marketplace.cancelListing(listingId);
         assertFalse(marketplace.isListingActive(listingId), "Should not be active after cancel");
     }
+
+    // ============================================
+    // RESALE TESTS - Verify No Protocol Fee
+    // ============================================
+
+    /**
+     * @notice Verify that resales do NOT charge protocol fee
+     * @dev Critical: Protocol fee only on primary sales, not resales
+     */
+    function test_BuyTicket_NoProtocolFeeOnResale() public {
+        uint256 listingId = _createListing();
+        
+        usdc.mint(buyer, TICKET_PRICE);
+        vm.startPrank(buyer);
+        usdc.approve(address(marketplace), TICKET_PRICE);
+        marketplace.buyTicket(listingId);
+        vm.stopPrank();
+        
+        // Verify 100% of price goes to host (10%) and seller (90%)
+        uint256 hostCut = (TICKET_PRICE * 1000) / 10000;
+        uint256 sellerCut = TICKET_PRICE - hostCut;
+        
+        assertEq(usdc.balanceOf(eventHost), hostCut, "Host should receive 10%");
+        assertEq(usdc.balanceOf(seller), sellerCut, "Seller should receive 90%");
+        
+        // Total distributed should equal ticket price (no protocol fee)
+        assertEq(usdc.balanceOf(eventHost) + usdc.balanceOf(seller), TICKET_PRICE, 
+            "100% should be distributed, no protocol fee on resales");
+    }
     
 }

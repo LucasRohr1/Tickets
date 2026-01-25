@@ -35,6 +35,7 @@ contract EventManagerTest is Test {
     address public owner = makeAddr("owner");
     address public host = makeAddr("host");
     address public buyer = makeAddr("buyer");
+    address public protocolRecipient = makeAddr("protocolRecipient");
 
     // Events (copied from EventManager for testing)
     event EventCreated(
@@ -68,6 +69,21 @@ contract EventManagerTest is Test {
         string newBaseURI
     );
 
+    event ProtocolFeesCollected(
+        uint256 indexed eventId,
+        uint256 feeAmount
+    );
+
+    event ProtocolFeesWithdrawn(
+        address indexed recipient,
+        uint256 amount
+    );
+
+    event ProtocolFeeRecipientUpdated(
+        address indexed oldRecipient,
+        address indexed newRecipient
+    );
+
     function setUp() public {
         // Deploy mock contracts
         mockUSDC = makeAddr("mockUSDC");
@@ -81,7 +97,8 @@ contract EventManagerTest is Test {
             EventManager.initialize.selector,
             mockUSDC,
             mockMarketplace,
-            baseTokenURI
+            baseTokenURI,
+            protocolRecipient
         );
         
         // Deploy proxy and initialize (from owner)
@@ -97,7 +114,7 @@ contract EventManagerTest is Test {
     function test_Constructor_DisablesInitializers() public {
         // The implementation contract should not be initializable
         vm.expectRevert();
-        implementation.initialize(mockUSDC, mockMarketplace, baseTokenURI);
+        implementation.initialize(mockUSDC, mockMarketplace, baseTokenURI, protocolRecipient);
     }
 
     // ============================================
@@ -111,6 +128,9 @@ contract EventManagerTest is Test {
         assertEq(eventManager.baseTokenURI(), baseTokenURI, "Base URI incorrect");
         assertEq(eventManager.nextEventId(), 1, "nextEventId should start at 1");
         assertEq(eventManager.owner(), owner, "Owner should be the initializer");
+        assertEq(eventManager.protocolFeeRecipient(), protocolRecipient, "Protocol recipient incorrect");
+        assertEq(eventManager.getProtocolBalance(), 0, "Protocol balance should start at 0");
+        assertEq(eventManager.PROTOCOL_FEE_BPS(), 100, "Protocol fee should be 100 bps (1%)");
     }
 
     // ============================================
@@ -124,7 +144,8 @@ contract EventManagerTest is Test {
             EventManager.initialize.selector,
             address(0),  // Invalid USDC address
             mockMarketplace,
-            baseTokenURI
+            baseTokenURI,
+            protocolRecipient
         );
         
         vm.expectRevert("Invalid USDC address");
@@ -138,7 +159,8 @@ contract EventManagerTest is Test {
             EventManager.initialize.selector,
             mockUSDC,
             address(0),  // Invalid marketplace address
-            baseTokenURI
+            baseTokenURI,
+            protocolRecipient
         );
         
         vm.expectRevert("Invalid Marketplace address");
@@ -152,10 +174,26 @@ contract EventManagerTest is Test {
             EventManager.initialize.selector,
             mockUSDC,
             mockMarketplace,
-            ""  // Empty base URI
+            "",  // Empty base URI
+            protocolRecipient
         );
         
         vm.expectRevert("Base URI cannot be empty");
+        new ERC1967Proxy(address(newImplementation), initData);
+    }
+    
+    function test_Initialize_RevertsIf_ProtocolRecipientIsZeroAddress() public {
+        EventManager newImplementation = new EventManager();
+        
+        bytes memory initData = abi.encodeWithSelector(
+            EventManager.initialize.selector,
+            mockUSDC,
+            mockMarketplace,
+            baseTokenURI,
+            address(0)  // Invalid protocol recipient
+        );
+        
+        vm.expectRevert("Invalid protocol fee recipient");
         new ERC1967Proxy(address(newImplementation), initData);
     }
 
@@ -166,7 +204,7 @@ contract EventManagerTest is Test {
     function test_Initialize_CannotBeCalledTwice() public {
         // Try to initialize the already initialized proxy
         vm.expectRevert();
-        eventManager.initialize(mockUSDC, mockMarketplace, baseTokenURI);
+        eventManager.initialize(mockUSDC, mockMarketplace, baseTokenURI, protocolRecipient);
     }
 
     // ============================================
@@ -441,8 +479,12 @@ contract EventManagerTest is Test {
         // Verify user ticket count
         assertEq(eventManager.getUserTicketCount(eventId, buyer), 2, "User should have 2 tickets");
         
-        // Verify host balance
-        assertEq(eventManager.getHostBalance(host), totalPrice, "Host balance incorrect");
+        // Verify host receives 99% and protocol receives 1%
+        uint256 protocolFee = (totalPrice * 100) / 10000; // 1% = 1e6
+        uint256 hostPayment = totalPrice - protocolFee;    // 99% = 99e6
+        
+        assertEq(eventManager.getHostBalance(host), hostPayment, "Host should receive 99%");
+        assertEq(eventManager.getProtocolBalance(), protocolFee, "Protocol should receive 1%");
         
         // Verify seats are occupied
         assertFalse(eventManager.isSeatAvailable(eventId, 1), "Seat 1 should be occupied");
@@ -570,7 +612,8 @@ contract EventManagerTest is Test {
             EventManager.initialize.selector,
             mockUSDC,
             mockMarketplace,
-            baseTokenURI
+            baseTokenURI,
+            protocolRecipient
         );
         
         vm.prank(owner);
@@ -646,12 +689,14 @@ contract EventManagerTest is Test {
         uint256[] memory seats = new uint256[](2);
         seats[0] = 1;
         seats[1] = 2;
-        uint256 expectedBalance = ticketPrice * 2; // 100 USDC
+        uint256 totalPrice = ticketPrice * 2; // 100 USDC
+        uint256 protocolFee = (totalPrice * 100) / 10000; // 1 USDC
+        uint256 expectedBalance = totalPrice - protocolFee; // 99 USDC
         
         // Mock USDC transferFrom for ticket purchase
         vm.mockCall(
             mockUSDC,
-            abi.encodeWithSelector(IERC20.transferFrom.selector, buyer, address(eventManager), expectedBalance),
+            abi.encodeWithSelector(IERC20.transferFrom.selector, buyer, address(eventManager), totalPrice),
             abi.encode(true)
         );
         
@@ -710,7 +755,8 @@ contract EventManagerTest is Test {
         vm.prank(buyer);
         eventManager.buyTickets(eventId, seats);
         
-        uint256 expectedAmount = ticketPrice;
+        uint256 protocolFee = (ticketPrice * 100) / 10000;
+        uint256 expectedAmount = ticketPrice - protocolFee;
         
         // Mock USDC for withdrawal
         vm.mockCall(
@@ -1128,8 +1174,10 @@ contract EventManagerTest is Test {
         vm.prank(buyer);
         eventManager.buyTickets(eventId, seats);
         
-        // Verify host balance (4 tickets * 50 USDC)
-        uint256 expectedBalance = ticketPrice * 4;
+        // Verify host balance (4 tickets * 50 USDC = 200 USDC, host gets 99% = 198 USDC)
+        uint256 totalPrice = ticketPrice * 4;
+        uint256 protocolFee = (totalPrice * 100) / 10000;
+        uint256 expectedBalance = totalPrice - protocolFee;
         assertEq(eventManager.getHostBalance(host), expectedBalance, "Host balance incorrect");
     }
 
@@ -1332,6 +1380,167 @@ contract EventManagerTest is Test {
         
         // Both methods should return same address
         assertEq(nftViaGetter, nftViaGetEvent, "Both methods should return identical NFT address");
+    }
+
+    // ============================================
+    // PROTOCOL FEE TESTS - Withdrawal
+    // ============================================
+
+    function test_WithdrawProtocolFees_Success() public {
+        uint256 eventId = createTestEvent();
+        uint256 ticketPrice = 50e6;
+        uint256[] memory seats = new uint256[](2);
+        seats[0] = 1;
+        seats[1] = 2;
+        
+        uint256 totalPrice = ticketPrice * 2;
+        uint256 expectedProtocolFee = (totalPrice * 100) / 10000; // 1 USDC
+        
+        // Mock USDC for ticket purchase
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transferFrom.selector),
+            abi.encode(true)
+        );
+        
+        // Buyer purchases tickets
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        // Verify protocol balance
+        assertEq(eventManager.getProtocolBalance(), expectedProtocolFee);
+        
+        // Mock USDC for withdrawal
+        vm.mockCall(
+            mockUSDC,
+            abi.encodeWithSelector(IERC20.transfer.selector, protocolRecipient, expectedProtocolFee),
+            abi.encode(true)
+        );
+        
+        // Owner withdraws protocol fees
+        vm.prank(owner);
+        eventManager.withdrawProtocolFees();
+        
+        // Verify balance is now zero
+        assertEq(eventManager.getProtocolBalance(), 0);
+    }
+
+    function test_WithdrawProtocolFees_RevertsIf_BalanceIsZero() public {
+        vm.prank(owner);
+        vm.expectRevert(EventManager.NoBalanceToWithdraw.selector);
+        eventManager.withdrawProtocolFees();
+    }
+
+    function test_WithdrawProtocolFees_RevertsIf_CallerIsNotOwner() public {
+        address nonOwner = makeAddr("nonOwner");
+        vm.prank(nonOwner);
+        vm.expectRevert();
+        eventManager.withdrawProtocolFees();
+    }
+
+    function test_WithdrawProtocolFees_EmitsEvent() public {
+        uint256 eventId = createTestEvent();
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 1;
+        
+        uint256 ticketPrice = 50e6;
+        uint256 expectedFee = (ticketPrice * 100) / 10000;
+        
+        vm.mockCall(mockUSDC, abi.encodeWithSelector(IERC20.transferFrom.selector), abi.encode(true));
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+        
+        vm.mockCall(mockUSDC, abi.encodeWithSelector(IERC20.transfer.selector), abi.encode(true));
+        
+        vm.expectEmit(true, false, false, true);
+        emit ProtocolFeesWithdrawn(protocolRecipient, expectedFee);
+        
+        vm.prank(owner);
+        eventManager.withdrawProtocolFees();
+    }
+
+    // ============================================
+    // PROTOCOL FEE TESTS - Recipient Management
+    // ============================================
+
+    function test_SetProtocolFeeRecipient_Success() public {
+        address newRecipient = makeAddr("newRecipient");
+        
+        vm.prank(owner);
+        eventManager.setProtocolFeeRecipient(newRecipient);
+        
+        assertEq(eventManager.protocolFeeRecipient(), newRecipient);
+    }
+
+    function test_SetProtocolFeeRecipient_RevertsIf_ZeroAddress() public {
+        vm.prank(owner);
+        vm.expectRevert(EventManager.InvalidAddress.selector);
+        eventManager.setProtocolFeeRecipient(address(0));
+    }
+
+    function test_SetProtocolFeeRecipient_RevertsIf_NotOwner() public {
+        address nonOwner = makeAddr("nonOwner");
+        vm.prank(nonOwner);
+        vm.expectRevert();
+        eventManager.setProtocolFeeRecipient(makeAddr("newRecipient"));
+    }
+
+    function test_SetProtocolFeeRecipient_EmitsEvent() public {
+        address oldRecipient = eventManager.protocolFeeRecipient();
+        address newRecipient = makeAddr("newRecipient");
+        
+        vm.expectEmit(true, true, false, false);
+        emit ProtocolFeeRecipientUpdated(oldRecipient, newRecipient);
+        
+        vm.prank(owner);
+        eventManager.setProtocolFeeRecipient(newRecipient);
+    }
+
+    // ============================================
+    // PROTOCOL FEE TESTS - Fee Collection
+    // ============================================
+
+    function test_BuyTickets_EmitsProtocolFeesCollectedEvent() public {
+        uint256 eventId = createTestEvent();
+        uint256[] memory seats = new uint256[](1);
+        seats[0] = 1;
+        
+        uint256 ticketPrice = 50e6;
+        uint256 expectedFee = (ticketPrice * 100) / 10000;
+        
+        vm.mockCall(mockUSDC, abi.encodeWithSelector(IERC20.transferFrom.selector), abi.encode(true));
+        
+        vm.expectEmit(true, false, false, true);
+        emit ProtocolFeesCollected(eventId, expectedFee);
+        
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats);
+    }
+
+    function test_BuyTickets_ProtocolFeeAccumulates() public {
+        uint256 eventId = createTestEvent();
+        uint256 ticketPrice = 50e6;
+        
+        vm.mockCall(mockUSDC, abi.encodeWithSelector(IERC20.transferFrom.selector), abi.encode(true));
+        
+        // First purchase: 1 ticket
+        uint256[] memory seats1 = new uint256[](1);
+        seats1[0] = 1;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats1);
+        
+        uint256 expectedFee1 = (ticketPrice * 100) / 10000;
+        assertEq(eventManager.getProtocolBalance(), expectedFee1);
+        
+        // Second purchase: 2 tickets
+        uint256[] memory seats2 = new uint256[](2);
+        seats2[0] = 2;
+        seats2[1] = 3;
+        vm.prank(buyer);
+        eventManager.buyTickets(eventId, seats2);
+        
+        uint256 expectedFee2 = (ticketPrice * 2 * 100) / 10000;
+        assertEq(eventManager.getProtocolBalance(), expectedFee1 + expectedFee2);
     }
 
 }
