@@ -6,3 +6,9 @@ remappings = [
     "@openzeppelin/contracts/=lib/openzeppelin-contracts-upgradeable/lib/openzeppelin-contracts/contracts/",
     "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
 ]
+
+# Invariant Testing Configuration
+[invariant]
+runs = 128              # Number of sequences to run
+depth = 128             # Calls per sequence
+fail_on_revert = false  # Don't fail on reverts (allows exploring more paths)
