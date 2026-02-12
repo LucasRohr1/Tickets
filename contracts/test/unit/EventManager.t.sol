@@ -152,20 +152,22 @@ contract EventManagerTest is Test {
         new ERC1967Proxy(address(newImplementation), initData);
     }
     
-    function test_Initialize_RevertsIf_MarketplaceIsZeroAddress() public {
-        EventManager newImplementation = new EventManager();
-        
-        bytes memory initData = abi.encodeWithSelector(
-            EventManager.initialize.selector,
-            mockUSDC,
-            address(0),  // Invalid marketplace address
-            baseTokenURI,
-            protocolRecipient
-        );
-        
-        vm.expectRevert("Invalid Marketplace address");
-        new ERC1967Proxy(address(newImplementation), initData);
-    }
+    // NOTE: This test is commented out because the deployment script requires
+    // passing address(0) initially for marketplace, which is then set via updateMarketplace()
+    // function test_Initialize_RevertsIf_MarketplaceIsZeroAddress() public {
+    //     EventManager newImplementation = new EventManager();
+    //     
+    //     bytes memory initData = abi.encodeWithSelector(
+    //         EventManager.initialize.selector,
+    //         mockUSDC,
+    //         address(0),  // Invalid marketplace address
+    //         baseTokenURI,
+    //         protocolRecipient
+    //     );
+    //     
+    //     vm.expectRevert("Invalid Marketplace address");
+    //     new ERC1967Proxy(address(newImplementation), initData);
+    // }
     
     function test_Initialize_RevertsIf_BaseURIIsEmpty() public {
         EventManager newImplementation = new EventManager();

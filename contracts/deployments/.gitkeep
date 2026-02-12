@@ -1,0 +1,3 @@
+# This folder will store deployment addresses for different networks
+# Format: <network>.json
+# Example: base-sepolia.json, base-mainnet.json

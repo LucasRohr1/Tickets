@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+pragma solidity ^0.8.24;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
@@ -200,7 +200,8 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     ) external initializer {
         // Input validation
         require(_usdc != address(0), "Invalid USDC address");
-        require(_marketplace != address(0), "Invalid Marketplace address");
+        // Allow address(0) initially, will be set later via updateMarketplace
+        // require(_marketplace != address(0), "Invalid Marketplace address");
         require(_protocolFeeRecipient != address(0), "Invalid protocol fee recipient");
         require(bytes(_baseTokenURI).length > 0, "Base URI cannot be empty");
 

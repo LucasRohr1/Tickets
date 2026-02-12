@@ -1,0 +1,26 @@
+{
+  "network": "base-sepolia",
+  "chainId": 84532,
+  "deployedAt": "2026-02-11T00:00:00.000Z",
+  "deployer": "0x0000000000000000000000000000000000000000",
+  "contracts": {
+    "EventManager": {
+      "proxy": "0x0000000000000000000000000000000000000000",
+      "implementation": "0x0000000000000000000000000000000000000000"
+    },
+    "Marketplace": {
+      "proxy": "0x0000000000000000000000000000000000000000",
+      "implementation": "0x0000000000000000000000000000000000000000"
+    }
+  },
+  "configuration": {
+    "owner": "0x0000000000000000000000000000000000000000",
+    "paymentTokens": [
+      "0x0000000000000000000000000000000000000000"
+    ]
+  },
+  "verification": {
+    "EventManager": "https://sepolia.basescan.org/address/0x...",
+    "Marketplace": "https://sepolia.basescan.org/address/0x..."
+  }
+}
