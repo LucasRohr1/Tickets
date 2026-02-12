@@ -12,6 +12,7 @@
     "@rainbow-me/rainbowkit": "^2.2.10",
     "@tanstack/react-query": "^5.90.21",
     "next": "16.1.6",
+    "pinata-web3": "^0.5.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "viem": "^2.45.3",

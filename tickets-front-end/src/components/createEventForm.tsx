@@ -22,19 +22,19 @@ export default function CreateEventForm() {
       eventDate: Number(unixTimestamp), // Envía el timestamp Unix como número
       venue: venue,
       capacity: Number(capacity),
-      ticketPrice: Number(price), // Recuerda manejar los 6 decimales de USDC después
+      ticketPrice: Number(price), 
       maxTicketsPerUser: Number(maxPerUser),
     };
 
     try {
-      const response = await fetch("/api/events/prepare", {
+      const response = await fetch("/api/events/uploadMetadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(eventData),
       });
       const data = await response.json();
-      console.log("Evento preparado:", data);
-      alert("Evento listo para ser minteado en la blockchain");
+      console.log("Event uploaded:", data);
+      alert("Event uploaded successfully");
     } catch (error) {
       console.error("Error:", error);
     } finally {
@@ -44,12 +44,12 @@ export default function CreateEventForm() {
 
   return (
     <section className="max-w-xl mx-auto bg-[#111] p-8 rounded-2xl border border-gray-800 shadow-2xl">
-      <h2 className="text-3xl font-bold text-white mb-6">Crear Nuevo Evento</h2>
+      <h2 className="text-3xl font-bold text-white mb-6">Create New Event</h2>
       
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
         <InputField 
           label="Event Name" 
-          placeholder="Ej. Rock Concert 2026" 
+          placeholder="Example: Rock Concert 2026" 
           value={name} 
           onChange={(e) => setName(e.target.value)} 
         />
@@ -64,7 +64,7 @@ export default function CreateEventForm() {
               const selectedDateTime = e.target.value;
               setDateTime(selectedDateTime);
               
-              // Convierte la fecha seleccionada a Unix timestamp
+              // Convert selected date to Unix timestamp
               if (selectedDateTime) {
                 const dateObject = new Date(selectedDateTime);
                 const timestamp = Math.floor(dateObject.getTime() / 1000);
