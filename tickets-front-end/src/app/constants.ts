@@ -5,6 +5,14 @@ export const SEPOLIA_CHAIN_ID = 11155111;
 export const ANVIL_CHAIN_ID = 31337;
 export const BASE_SEPOLIA_CHAIN_ID = 84532;
 
+// Block explorer (Base Sepolia only for now)
+export const BASE_SEPOLIA_EXPLORER_URL = "https://sepolia.basescan.org";
+
+/** Builds transaction URL for Base Sepolia */
+export function getExplorerTxUrl(txHash: string): string {
+  return `${BASE_SEPOLIA_EXPLORER_URL}/tx/${txHash}`;
+}
+
 // Contract addresses mapping
 interface ChainConfig {
   eventManager: string;

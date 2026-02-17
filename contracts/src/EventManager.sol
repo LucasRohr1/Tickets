@@ -9,6 +9,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {TicketNFT} from "./TicketNFT.sol";
 import {ITicketNFT} from "./interfaces/ITicketNFT.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
 /**
  * @title EventManager
@@ -19,6 +20,7 @@ import {ITicketNFT} from "./interfaces/ITicketNFT.sol";
  */
 contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     using SafeERC20 for IERC20;
+    using Clones for address;
 
     // ============================================
     // CUSTOM ERRORS
@@ -83,6 +85,9 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     /// @notice Counter for generating unique event IDs
     uint256 public nextEventId;
+
+    /// @notice Address of the TicketNFT implementation contract
+    address public TICKET_NFT_IMPLEMENTATION;
 
     /// @notice Mapping of event ID to Event struct
     mapping(uint256 => Event) public events;
@@ -205,6 +210,11 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         require(_protocolFeeRecipient != address(0), "Invalid protocol fee recipient");
         require(bytes(_baseTokenURI).length > 0, "Base URI cannot be empty");
 
+        if (TICKET_NFT_IMPLEMENTATION == address(0)) {
+            // Deploy implementation contract
+            TICKET_NFT_IMPLEMENTATION = address(new TicketNFT());
+        }
+
         // Initialize inherited contracts
         __Ownable_init(msg.sender);
 
@@ -214,6 +224,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         baseTokenURI = _baseTokenURI;
         protocolFeeRecipient = _protocolFeeRecipient;
         nextEventId = 1; // Start event IDs at 1
+
     }
 
     // ============================================
@@ -239,6 +250,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
      * @param _capacity Total number of seats available
      * @param _ticketPrice Price per ticket in USDC (6 decimals)
      * @param _maxTicketsPerUser Maximum tickets one user can purchase
+     * @param _baseURI Base URI for IPFS metadata specific to this event
      * @return eventId The unique identifier for the created event
      */
     function createEvent(
@@ -246,7 +258,8 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         uint256 _eventDate,
         uint256 _capacity,
         uint256 _ticketPrice,
-        uint256 _maxTicketsPerUser
+        uint256 _maxTicketsPerUser,
+        string memory _baseURI
     ) external returns (uint256) {
         
         require(bytes(_name).length > 0, "Event name cannot be empty");
@@ -254,6 +267,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         require(_capacity > 0, "Capacity must be greater than 0");
         require(_ticketPrice > 0, "Ticket price must be greater than 0");
         require(_maxTicketsPerUser > 0 && _maxTicketsPerUser <= _capacity, "Invalid max tickets per user");
+        require(bytes(_baseURI).length > 0, "Base URI cannot be empty");
         
         // Generate unique event ID
         uint256 eventId = nextEventId++;
@@ -261,34 +275,18 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         // Generate unique symbol for TicketNFT collection
         string memory symbol = string(abi.encodePacked("EVT", Strings.toString(eventId)));
 
-        // Deploy new TicketNFT contract for this event
-        TicketNFT ticketNFT = new TicketNFT(
-            string(abi.encodePacked(_name, " Tickets")), // name: "Rock Concert 2026 Tickets"
-            symbol,                                       // symbol: "EVT1", "EVT2", etc.
-            address(this),                                // eventManager address
-            marketplace,                                  // marketplace address
-            eventId,                                      // event ID
-            baseTokenURI,                                 // IPFS base URI
-            _name                                         // event name
+        address ticketNFTClone = Clones.clone(TICKET_NFT_IMPLEMENTATION);
+        
+        // Initialize the clone
+        ITicketNFT(ticketNFTClone).initialize(
+            string(abi.encodePacked(_name, " Tickets")),
+            symbol,
+            address(this),
+            marketplace,
+            eventId,
+            _baseURI,
+            _name
         );
-
-        // Store event data
-        events[eventId] = Event({
-            eventId: eventId,
-            host: msg.sender,
-            name: _name,
-            eventDate: _eventDate,
-            capacity: _capacity,
-            ticketPrice: _ticketPrice,
-            maxTicketsPerUser: _maxTicketsPerUser,
-            ticketNFT: address(ticketNFT),
-            isActive: true,
-            ticketsSold: 0
-        });
-
-        // Note: No need to initialize seats - using lazy initialization pattern
-        // Default mapping value (false) means seat is available
-        // Seats are marked as occupied (true) only when purchased
         
         // EVENT EMISSION
         emit EventCreated(
@@ -298,7 +296,7 @@ contract EventManager is Initializable, UUPSUpgradeable, OwnableUpgradeable {
             _eventDate,
             _capacity,
             _ticketPrice,
-            address(ticketNFT)
+            ticketNFTClone
         );
 
         return eventId;

@@ -281,6 +281,7 @@ contract EventManagerTest is Test {
         uint256 capacity = 1000;
         uint256 ticketPrice = 100e6; // 100 USDC (6 decimals)
         uint256 maxTicketsPerUser = 5;
+        string memory eventBaseURI = "ipfs://QmRockConcert2026/";
         
         // Store nextEventId before
         uint256 expectedEventId = eventManager.nextEventId();
@@ -292,7 +293,8 @@ contract EventManagerTest is Test {
             eventDate,
             capacity,
             ticketPrice,
-            maxTicketsPerUser
+            maxTicketsPerUser,
+            eventBaseURI
         );
         
         // Verify event ID
@@ -327,7 +329,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             1000,
             100e6,
-            5
+            5,
+            "ipfs://QmTest/"
         );
     }
     
@@ -342,7 +345,8 @@ contract EventManagerTest is Test {
             50 days,  // Past date (current time is 100 days)
             1000,
             100e6,
-            5
+            5,
+            "ipfs://QmTest/"
         );
     }
     
@@ -354,7 +358,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             0,  // Zero capacity
             100e6,
-            5
+            5,
+            "ipfs://QmTest/"
         );
     }
     
@@ -366,7 +371,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             1000,
             0,  // Zero price
-            5
+            5,
+            "ipfs://QmTest/"
         );
     }
     
@@ -378,7 +384,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             1000,
             100e6,
-            0  // Zero max tickets
+            0,  // Zero max tickets
+            "ipfs://QmTest/"
         );
     }
     
@@ -390,7 +397,21 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             100,   // Capacity 100
             100e6,
-            101    // Max tickets 101 (exceeds capacity)
+            101,   // Max tickets 101 (exceeds capacity)
+            "ipfs://QmTest/"
+        );
+    }
+    
+    function test_CreateEvent_RevertsIf_BaseURIIsEmpty() public {
+        vm.prank(host);
+        vm.expectRevert("Base URI cannot be empty");
+        eventManager.createEvent(
+            "Concert",
+            block.timestamp + 30 days,
+            1000,
+            100e6,
+            5,
+            ""  // Empty base URI
         );
     }
     
@@ -426,7 +447,8 @@ contract EventManagerTest is Test {
             eventDate,
             capacity,
             ticketPrice,
-            maxTicketsPerUser
+            maxTicketsPerUser,
+            "ipfs://QmRockConcert/"
         );
         
         // Verify event was created and has ticketNFT
@@ -445,7 +467,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             100,     // capacity
             50e6,    // 50 USDC per ticket
-            10       // max 10 tickets per user
+            10,      // max 10 tickets per user
+            "ipfs://QmTestEvent/" // base URI for test event
         );
     }
 
@@ -629,7 +652,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             100,
             50e6,
-            10
+            10,
+            "ipfs://QmTestHarness/"
         );
         
         // Verify event is active
@@ -1008,7 +1032,8 @@ contract EventManagerTest is Test {
             eventDate,
             capacity,
             ticketPrice,
-            maxTicketsPerUser
+            maxTicketsPerUser,
+            "ipfs://QmTechConf2026/"
         );
         
         // Get event data using view function
@@ -1256,7 +1281,8 @@ contract EventManagerTest is Test {
             block.timestamp + 30 days,
             5,      // Only 5 seats
             10e6,
-            5
+            5,
+            "ipfs://QmSmallEvent/"
         );
         
         // Mock USDC
@@ -1307,13 +1333,13 @@ contract EventManagerTest is Test {
         address host3 = makeAddr("host3");
         
         vm.prank(host1);
-        uint256 eventId1 = eventManager.createEvent("Event 1", block.timestamp + 30 days, 100, 50e6, 10);
+        uint256 eventId1 = eventManager.createEvent("Event 1", block.timestamp + 30 days, 100, 50e6, 10, "ipfs://QmEvent1/");
         
         vm.prank(host2);
-        uint256 eventId2 = eventManager.createEvent("Event 2", block.timestamp + 30 days, 200, 75e6, 5);
+        uint256 eventId2 = eventManager.createEvent("Event 2", block.timestamp + 30 days, 200, 75e6, 5, "ipfs://QmEvent2/");
         
         vm.prank(host3);
-        uint256 eventId3 = eventManager.createEvent("Event 3", block.timestamp + 30 days, 50, 100e6, 3);
+        uint256 eventId3 = eventManager.createEvent("Event 3", block.timestamp + 30 days, 50, 100e6, 3, "ipfs://QmEvent3/");
         
         // Verify each event returns correct host
         assertEq(eventManager.getEventHost(eventId1), host1, "Event 1 host incorrect");
@@ -1351,9 +1377,9 @@ contract EventManagerTest is Test {
     function test_GetEventTicketNFT_EachEventHasUniqueNFTContract() public {
         // Create multiple events
         vm.startPrank(host);
-        uint256 eventId1 = eventManager.createEvent("Event 1", block.timestamp + 30 days, 100, 50e6, 10);
-        uint256 eventId2 = eventManager.createEvent("Event 2", block.timestamp + 30 days, 200, 75e6, 5);
-        uint256 eventId3 = eventManager.createEvent("Event 3", block.timestamp + 30 days, 50, 100e6, 3);
+        uint256 eventId1 = eventManager.createEvent("Event 1", block.timestamp + 30 days, 100, 50e6, 10, "ipfs://QmNFT1/");
+        uint256 eventId2 = eventManager.createEvent("Event 2", block.timestamp + 30 days, 200, 75e6, 5, "ipfs://QmNFT2/");
+        uint256 eventId3 = eventManager.createEvent("Event 3", block.timestamp + 30 days, 50, 100e6, 3, "ipfs://QmNFT3/");
         vm.stopPrank();
         
         // Get NFT addresses

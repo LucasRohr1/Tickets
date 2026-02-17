@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ERC721Upgradeable} from "@openzeppelin/contracts-upgradeable/token/ERC721/ERC721Upgradeable.sol";
+import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 
 /**
  * @title TicketNFT
  * @notice ERC721 NFT representing event tickets with controlled transfers
  * @dev Tickets are soul-bound by default, only transferable via authorized Marketplace
  */
-contract TicketNFT is ERC721, Ownable {
+contract TicketNFT is Initializable, ERC721Upgradeable, OwnableUpgradeable {
     using Strings for uint256;
 
     // ============================================
@@ -18,13 +19,13 @@ contract TicketNFT is ERC721, Ownable {
     // ============================================
 
     /// @notice Address of the EventManager contract (can mint tickets)
-    address public immutable EVENT_MANAGER;
+    address public eventManager;
 
     /// @notice Address of the Marketplace contract (can transfer tickets)
     address public marketplace;
 
     /// @notice ID of the event this NFT collection belongs to
-    uint256 public immutable EVENT_ID;
+    uint256 public eventId;
 
     /// @notice Base URI for token metadata (IPFS)
     string private baseTokenURI;
@@ -60,7 +61,7 @@ contract TicketNFT is ERC721, Ownable {
      * @dev Used to control minting permissions
      */
     modifier onlyEventManager() {
-        require(msg.sender == EVENT_MANAGER, "Only EventManager can call this");
+        require(msg.sender == eventManager, "Only EventManager can call this");
         _;
     }
 
@@ -68,33 +69,33 @@ contract TicketNFT is ERC721, Ownable {
     // CONSTRUCTOR
     // ============================================
 
+
     /**
-     * @notice Creates a new TicketNFT collection for an event
+     * @notice Initializes the TicketNFT contract
      * @param _name Name of the NFT collection (e.g., "Rock Concert Tickets")
      * @param _symbol Symbol for the collection (e.g., "ROCK01")
      * @param _eventManager Address of the EventManager contract
      * @param _marketplace Address of the Marketplace contract
      * @param _eventId ID of the event
-     * @param _baseUri Base URI for IPFS metadata
+     * @param _baseTokenURI Base URI for IPFS metadata
      * @param _eventName Name of the event
      */
-    constructor(
+    function initialize(
         string memory _name,
         string memory _symbol,
         address _eventManager,
         address _marketplace,
         uint256 _eventId,
-        string memory _baseUri,
+        string memory _baseTokenURI,
         string memory _eventName
-    ) ERC721(_name, _symbol) Ownable(msg.sender) {
-        require(_eventManager != address(0), "Invalid EventManager address");
-        require(_marketplace != address(0), "Invalid Marketplace address");
-        require(bytes(_baseUri).length > 0, "Base URI cannot be empty");
-
-        EVENT_MANAGER = _eventManager;
+    ) external initializer {
+        __ERC721_init(_name, _symbol);
+        __Ownable_init(_eventManager);
+        
+        eventManager = _eventManager;
         marketplace = _marketplace;
-        EVENT_ID = _eventId;
-        baseTokenURI = _baseUri;
+        eventId = _eventId;
+        baseTokenURI = _baseTokenURI;
         eventName = _eventName;
     }
 

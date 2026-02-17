@@ -1,12 +1,15 @@
 "use client";
 import { useState, useEffect } from "react";
 import InputField from "../components/ui/inputField";
-//import {useChainId} from "wagmi";
-//import {chainsToEventManager, eventManagerAbi, erc20Abi} from "../app/constants";
+import CreateEventSuccessView from "./CreateEventSuccessView";
 import { useCreateEvent } from "../hooks/useCreateEvent";
 
-export default function CreateEventForm() {
+interface SuccessMetadata {
+  baseURI: string;
+  eventName: string;
+}
 
+export default function CreateEventForm() {
   const [name, setName] = useState("");
   const [dateTime, setDateTime] = useState("");
   const [unixTimestamp, setUnixTimestamp] = useState("");
@@ -14,15 +17,17 @@ export default function CreateEventForm() {
   const [capacity, setCapacity] = useState("");
   const [price, setPrice] = useState("");
   const [maxPerUser, setMaxPerUser] = useState("");
+
   const [loading, setLoading] = useState(false);
+  const [successMetadata, setSuccessMetadata] = useState<SuccessMetadata | null>(null);
+  const [showSuccessView, setShowSuccessView] = useState(false);
   const { createEventOnChain, isProcessing, isSuccess, hash, error } = useCreateEvent();
 
-  // ===============================Handle success and error================================
+  // =============================== Handle success and error ================================
   useEffect(() => {
     if (isSuccess) {
-      console.log("✅ Event created! Hash:", hash);
-      alert(`Event created successfully! Tx: ${hash}`);
       setLoading(false);
+      setShowSuccessView(true);
       setName("");
       setDateTime("");
       setVenue("");
@@ -39,7 +44,6 @@ export default function CreateEventForm() {
       setLoading(false);
     }
   }, [error]);
-  
 
   // ===============================Handle submit================================
   const handleSubmit = async (e: React.FormEvent) => {
@@ -55,9 +59,15 @@ export default function CreateEventForm() {
       return;
     }
 
+    const minTimestamp = Math.floor(Date.now() / 1000) + 86400; // +24h en segundos
+    if (Number(unixTimestamp) < minTimestamp) {
+      alert("Event date must be from tomorrow onwards");
+      return;
+    }
+
     setLoading(true);
  
-    // ===============================Upload metadata to IPFS================================
+    // Upload metadata to IPFS
     const eventData = {
       eventName: name,
       eventDate: Number(unixTimestamp), 
@@ -86,7 +96,9 @@ export default function CreateEventForm() {
         throw new Error("No baseURI returned from IPFS upload");
       }
 
-      // ===============================Create event on chain================================
+      setSuccessMetadata({ baseURI: data.baseURI, eventName: name });
+
+      // Create event on chain
       createEventOnChain({
         name: name,
         unixTimestamp: Number(unixTimestamp),
@@ -104,7 +116,18 @@ export default function CreateEventForm() {
   }    
   
 
-// ===============================Render form================================
+// ===============================Render================================
+
+  if (showSuccessView && hash && successMetadata) {
+    return (
+      <CreateEventSuccessView
+        txHash={hash}
+        baseURI={successMetadata.baseURI}
+        eventName={successMetadata.eventName}
+        onCreateAnother={() => setShowSuccessView(false)}
+      />
+    );
+  }
 
   return (
     <section className="max-w-xl mx-auto bg-[#111] p-8 rounded-2xl border border-gray-800 shadow-2xl">

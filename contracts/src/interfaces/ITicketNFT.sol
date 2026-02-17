@@ -8,9 +8,30 @@ pragma solidity ^0.8.24;
  *      Extends ERC721 standard functions needed for marketplace operations
  */
 interface ITicketNFT {
+     // ============================================
+    // INITIALIZATION (for Minimal Proxy Pattern)
     // ============================================
-    // TICKETNFT SPECIFIC FUNCTIONS
-    // ============================================
+    
+    /**
+     * @notice Initializes a cloned TicketNFT contract
+     * @dev Can only be called once per clone (initializer modifier)
+     * @param _name Name of the NFT collection
+     * @param _symbol Symbol of the NFT collection
+     * @param _eventManager Address of the EventManager contract
+     * @param _marketplace Address of the Marketplace contract
+     * @param _eventId ID of the event this NFT belongs to
+     * @param _baseTokenURI Base URI for token metadata
+     * @param _eventName Name of the event
+     */
+    function initialize(
+        string memory _name,
+        string memory _symbol,
+        address _eventManager,
+        address _marketplace,
+        uint256 _eventId,
+        string memory _baseTokenURI,
+        string memory _eventName
+    ) external;
     
     /**
      * @notice Mints a new ticket NFT
@@ -23,7 +44,7 @@ interface ITicketNFT {
      * @notice Returns the event ID this NFT collection belongs to
      * @return Event ID
      */
-    function EVENT_ID() external view returns (uint256);
+    function eventId() external view returns (uint256);
 
     /**
      * @notice Returns the total supply of tickets minted
