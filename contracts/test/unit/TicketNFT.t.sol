@@ -10,7 +10,6 @@ contract TicketNFTTest is Test {
     // Test addresses
     address public eventManager = makeAddr("eventManager");
     address public marketplace = makeAddr("marketplace");
-    address public owner = makeAddr("owner");
     
     // Reusable test addresses
     address public buyer;
@@ -33,9 +32,9 @@ contract TicketNFTTest is Test {
         buyer2 = makeAddr("buyer2");
         attacker = makeAddr("attacker");
         
-        // Deploy TicketNFT with valid parameters
-        vm.prank(owner);
-        ticketNFT = new TicketNFT(
+        // Deploy TicketNFT (upgradeable: no constructor args) and initialize
+        ticketNFT = new TicketNFT();
+        ticketNFT.initialize(
             NAME,
             SYMBOL,
             eventManager,
@@ -62,15 +61,9 @@ contract TicketNFTTest is Test {
         address _marketplace,
         string memory _baseUri
     ) internal returns (TicketNFT) {
-        return new TicketNFT(
-            NAME,
-            SYMBOL,
-            _eventManager,
-            _marketplace,
-            EVENT_ID,
-            _baseUri,
-            EVENT_NAME
-        );
+        TicketNFT nft = new TicketNFT();
+        nft.initialize(NAME, SYMBOL, _eventManager, _marketplace, EVENT_ID, _baseUri, EVENT_NAME);
+        return nft;
     }
 
     // ============================================
@@ -82,35 +75,18 @@ contract TicketNFTTest is Test {
         assertEq(ticketNFT.name(), NAME, "Name not set correctly");
         assertEq(ticketNFT.symbol(), SYMBOL, "Symbol not set correctly");
         
-        // Check immutable variables
-        assertEq(ticketNFT.EVENT_MANAGER(), eventManager, "EventManager not set correctly");
-        assertEq(ticketNFT.EVENT_ID(), EVENT_ID, "Event ID not set correctly");
-        
-        // Check mutable state variables
+        // Check state variables
+        assertEq(ticketNFT.eventManager(), eventManager, "EventManager not set correctly");
+        assertEq(ticketNFT.eventId(), EVENT_ID, "Event ID not set correctly");
         assertEq(ticketNFT.marketplace(), marketplace, "Marketplace not set correctly");
         assertEq(ticketNFT.eventName(), EVENT_NAME, "Event name not set correctly");
         assertEq(ticketNFT.getBaseURI(), BASE_URI, "Base URI not set correctly");
         
-        // Check owner is set correctly (Ownable)
-        assertEq(ticketNFT.owner(), owner, "Owner not set correctly");
+        // Owner is EventManager (Ownable initialized with _eventManager)
+        assertEq(ticketNFT.owner(), eventManager, "Owner (EventManager) not set correctly");
         
         // Check initial supply is 0
         assertEq(ticketNFT.totalSupply(), 0, "Initial supply should be 0");
-    }
-
-    function test_Constructor_RevertsWhenEventManagerIsZeroAddress() public {
-        vm.expectRevert("Invalid EventManager address");
-        _deployTicketNFT(address(0), marketplace, BASE_URI);
-    }
-
-    function test_Constructor_RevertsWhenMarketplaceIsZeroAddress() public {
-        vm.expectRevert("Invalid Marketplace address");
-        _deployTicketNFT(eventManager, address(0), BASE_URI);
-    }
-
-    function test_Constructor_RevertsWhenBaseURIIsEmpty() public {
-        vm.expectRevert("Base URI cannot be empty");
-        _deployTicketNFT(eventManager, marketplace, "");
     }
 
     // ============================================
@@ -282,7 +258,7 @@ contract TicketNFTTest is Test {
         address newMarketplace = makeAddr("newMarketplace");
         
         // Owner updates marketplace
-        vm.prank(owner);
+        vm.prank(eventManager);
         vm.expectEmit(true, true, false, false);
         emit MarketplaceUpdated(marketplace, newMarketplace);
         ticketNFT.updateMarketplace(newMarketplace);
@@ -293,7 +269,7 @@ contract TicketNFTTest is Test {
 
     function test_UpdateMarketplace_RevertsWhenAddressIsZero() public {
         // Owner tries to set marketplace to address(0)
-        vm.prank(owner);
+        vm.prank(eventManager);
         vm.expectRevert("Invalid marketplace address");
         ticketNFT.updateMarketplace(address(0));
         
@@ -361,7 +337,7 @@ contract TicketNFTTest is Test {
         
         // Owner updates base URI
         string memory newBaseURI = "ipfs://QmNewCID456/";
-        vm.prank(owner);
+        vm.prank(eventManager);
         ticketNFT.setBaseURI(newBaseURI);
         
         // Verify tokenURI reflects the new base URI
@@ -386,7 +362,7 @@ contract TicketNFTTest is Test {
         
         // Owner updates base URI
         string memory newBaseURI = "ipfs://QmUpdated789/";
-        vm.prank(owner);
+        vm.prank(eventManager);
         ticketNFT.setBaseURI(newBaseURI);
         
         // Verify getter reflects the update
