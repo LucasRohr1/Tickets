@@ -7,10 +7,10 @@ import crypto from "crypto";
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { eventName, eventDate, venue, capacity, ticketPrice } = body;
+    const { eventName, eventDate, venue, capacity, ticketPrice, maxTicketsPerUser } = body;
 
     // 1. Simple validation
-    if (!eventName || !eventDate || !venue || !capacity || ticketPrice == null) {
+    if (!eventName || !eventDate || !venue || !capacity || ticketPrice == null || !maxTicketsPerUser) {
       return NextResponse.json({ error: "Missing fields" }, { status: 400 });
     }
 

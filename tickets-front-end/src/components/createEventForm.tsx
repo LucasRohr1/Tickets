@@ -1,26 +1,67 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import InputField from "../components/ui/inputField";
+//import {useChainId} from "wagmi";
+//import {chainsToEventManager, eventManagerAbi, erc20Abi} from "../app/constants";
+import { useCreateEvent } from "../hooks/useCreateEvent";
 
 export default function CreateEventForm() {
 
   const [name, setName] = useState("");
-  const [dateTime, setDateTime] = useState(""); // Guarda el valor del datetime-local
-  const [unixTimestamp, setUnixTimestamp] = useState(""); // Guarda el timestamp Unix
+  const [dateTime, setDateTime] = useState("");
+  const [unixTimestamp, setUnixTimestamp] = useState("");
   const [venue, setVenue] = useState("");
   const [capacity, setCapacity] = useState("");
   const [price, setPrice] = useState("");
   const [maxPerUser, setMaxPerUser] = useState("");
   const [loading, setLoading] = useState(false);
+  const { createEventOnChain, isProcessing, isSuccess, hash, error } = useCreateEvent();
 
+  // ===============================Handle success and error================================
+  useEffect(() => {
+    if (isSuccess) {
+      console.log("✅ Event created! Hash:", hash);
+      alert(`Event created successfully! Tx: ${hash}`);
+      setLoading(false);
+      setName("");
+      setDateTime("");
+      setVenue("");
+      setCapacity("");
+      setPrice("");
+      setMaxPerUser("");
+    }
+  }, [isSuccess, hash]);
+  
+  useEffect(() => {
+    if (error) {
+      console.error("❌ Contract error:", error);
+      alert(`Error creating event: ${error.message}`);
+      setLoading(false);
+    }
+  }, [error]);
+  
+
+  // ===============================Handle submit================================
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
 
+    if (!name || !unixTimestamp || !venue || !capacity || !price || !maxPerUser) {
+      alert("Please fill all fields");
+      return;
+    }
+  
+    if (Number(capacity) <= 0 || Number(price) < 0 || Number(maxPerUser) <= 0) {
+      alert("Please enter valid positive numbers");
+      return;
+    }
+
+    setLoading(true);
+ 
+    // ===============================Upload metadata to IPFS================================
     const eventData = {
       eventName: name,
-      eventDate: Number(unixTimestamp), // Envía el timestamp Unix como número
-      venue: venue,
+      eventDate: Number(unixTimestamp), 
+      venue,
       capacity: Number(capacity),
       ticketPrice: Number(price), 
       maxTicketsPerUser: Number(maxPerUser),
@@ -32,15 +73,38 @@ export default function CreateEventForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(eventData),
       });
+      
+      if (!response.ok) {
+        throw new Error("Failed to upload metadata to IPFS");
+      }
+      
       const data = await response.json();
-      console.log("Event uploaded:", data);
-      alert("Event uploaded successfully");
+      console.log("Event metadata uploaded to IPFS:", data);
+      
+      // Check if baseURI was returned
+      if (!data.baseURI) {
+        throw new Error("No baseURI returned from IPFS upload");
+      }
+
+      // ===============================Create event on chain================================
+      createEventOnChain({
+        name: name,
+        unixTimestamp: Number(unixTimestamp),
+        capacity: Number(capacity),
+        price: price,
+        maxPerUser: Number(maxPerUser),
+        baseURI: data.baseURI, // Pass the baseURI from IPFS
+      });
+
     } catch (error) {
-      console.error("Error:", error);
-    } finally {
+      console.error("Error uploading event metadata:", error);
+      alert(`Error: ${error instanceof Error ? error.message : "Failed to create event"}`);
       setLoading(false);
     }
-  };
+  }    
+  
+
+// ===============================Render form================================
 
   return (
     <section className="max-w-xl mx-auto bg-[#111] p-8 rounded-2xl border border-gray-800 shadow-2xl">
@@ -106,11 +170,13 @@ export default function CreateEventForm() {
 
         <button 
           type="submit" 
-          disabled={loading}
+          disabled={loading || isProcessing}
           className="mt-4 w-full bg-yellow-500 hover:bg-yellow-400 text-black font-bold py-3 rounded-lg 
                      transition-all transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {loading ? "Preparing Metadata..." : "Create Event"}
+          {isProcessing ? "Confirming transaction..." : 
+            loading ? "Preparing Event Metadata..." : 
+            "Create Event"}
         </button>
       </form>
     </section>
